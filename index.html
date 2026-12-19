@@ -1,0 +1,2483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Pip's Quest</title>
+<style>
+  :root { --bezel: #d9cfb8; --bezel-dark: #b8ad94; }
+  html, body { margin:0; padding:0; background:#1a1a1a; height:100%; overflow:hidden; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #stage { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  #monitor { position:relative; }
+  #monitor.crt { padding: 3.2% 3.2% 5% 3.2%; background: linear-gradient(160deg, var(--bezel), var(--bezel-dark)); border-radius: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.6), inset 0 0 0 2px rgba(255,255,255,.25); }
+  #screenwrap { position:relative; background:#000; overflow:hidden; }
+  #monitor.crt #screenwrap { border-radius: 10px / 14px; box-shadow: inset 0 0 40px rgba(0,0,0,.9); }
+  canvas { display:block; }
+  #crtfx { position:absolute; inset:0; pointer-events:none; display:none; }
+  #monitor.crt #crtfx { display:block; }
+  #crtfx::before { content:""; position:absolute; inset:0; background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(0,0,0,.28) 3px); mix-blend-mode: multiply; }
+  #crtfx::after { content:""; position:absolute; inset:0; background: radial-gradient(ellipse at center, rgba(255,255,255,.06) 0%, rgba(0,0,0,0) 55%, rgba(0,0,0,.45) 100%); }
+  #powerlight { position:absolute; right:4%; bottom:1.6%; width:9px; height:9px; border-radius:50%; background:#49d16b; box-shadow:0 0 6px #49d16b; display:none; }
+  #monitor.crt #powerlight { display:block; }
+  #cmdrow { position:absolute; left:0; right:0; bottom:0; display:flex; gap:6px; padding:6px; background:#000; box-sizing:border-box; }
+  #cmd { flex:1; background:#000; color:#fff; border:1px solid #555; padding:6px 8px; font: inherit; font-size:14px; outline:none; }
+  #cmd::placeholder { color:#777; }
+  .btn { background:#2a2a2a; color:#eee; border:1px solid #666; padding:6px 10px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
+  .btn:active { background:#444; }
+  #toggles { position:fixed; top:8px; right:10px; display:flex; gap:6px; z-index:5; }
+  #touchpad { position:fixed; left:10px; bottom:10px; display:none; grid-template-columns: repeat(3, 44px); gap:4px; z-index:5; opacity:.85; }
+  #touchpad button { width:44px; height:44px; font-size:18px; }
+  body.touch #touchpad { display:grid; }
+</style>
+</head>
+<body>
+<div id="toggles">
+  <button class="btn" id="crtbtn">CRT: on</button>
+</div>
+<div id="stage">
+  <div id="monitor" class="crt">
+    <div id="screenwrap">
+      <canvas id="game" width="960" height="600"></canvas>
+      <div id="crtfx"></div>
+      <div id="cmdrow">
+        <input id="cmd" autofocus autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="type LOOK to see what is here, or ASK DAD if you are stuck">
+        <button class="btn" id="bucketbtn" type="button">Bucket</button>
+        <button class="btn" id="helpbtn" type="button">Help</button>
+        <button class="btn" id="optbtn" type="button">Options</button>
+      </div>
+    </div>
+    <div id="powerlight"></div>
+  </div>
+</div>
+<div id="touchpad">
+  <span></span><button class="btn" data-k="ArrowUp">▲</button><span></span>
+  <button class="btn" data-k="ArrowLeft">◀</button><button class="btn" data-k="ArrowDown">▼</button><button class="btn" data-k="ArrowRight">▶</button>
+</div>
+
+<script>
+// ============================================================================
+// PIP'S QUEST: A Royal City Wander  (small edition)
+// One file. 320x200. Sixteen colours. No em dashes. Nothing scary.
+// Backgrounds: assets/bg/street.png, bean.png, school.png. Painted renders at
+// 960x600, not EGA - see scenes/backgrounds.py.
+// If a background is missing, a plain placeholder is drawn so the game runs.
+// Press H to see hotspot boxes. Click with H on to log coordinates.
+// ============================================================================
+
+const EGA = ['#000000','#0000AA','#00AA00','#00AAAA','#AA0000','#AA00AA','#AA5500','#AAAAAA',
+             '#555555','#5555FF','#55FF55','#55FFFF','#FF5555','#FF55FF','#FFFF55','#FFFFFF'];
+const PAL = { '.':null,'k':0,'b':1,'g':2,'c':3,'r':4,'m':5,'o':6,'l':7,'d':8,'B':9,'G':10,'C':11,'O':12,'p':13,'y':14,'w':15 };
+
+// ---------------------------------------------------------------- SPRITES
+// Small, hand-pixeled. Facing right. Left is flipped. 'O' is skin.
+const SPR = {};
+SPR.hero = { w:12, h:28, frames: [
+[ // stand
+"....oooo....",
+"...oooooo...",
+"...oOOOOo...",
+"...OOkOkO...",
+"...OOOOOO...",
+"....OOOO....",
+"..rrccccrr..",
+".rrccccccrr.",
+".rrccccccr..",
+".rrccccccr..",
+".rrcccccc...",
+"..rccccc.oo.",
+"..OcccccOok.",
+"...cccc.ook.",
+"...bbbb..k..",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bb.bb....",
+"...bb.bb....",
+"...bb.bb....",
+"...bb.bb....",
+"...bb.bb....",
+"...bb.bb....",
+"...bb.bb....",
+"...kk.kk....",
+"..kkk.kkk...",
+"............"],
+[ // walk a
+"....oooo....",
+"...oooooo...",
+"...oOOOOo...",
+"...OOkOkO...",
+"...OOOOOO...",
+"....OOOO....",
+"..rrccccrr..",
+".rrccccccrr.",
+".rrccccccr..",
+".rrccccccr..",
+".rrcccccc...",
+"..rccccc.oo.",
+"..OcccccOok.",
+"...cccc.ook.",
+"...bbbb..k..",
+"...bbbb.....",
+"...bbbb.....",
+"..bbbbbb....",
+"..bb..bb....",
+".bb....bb...",
+".bb....bb...",
+"bb......bb..",
+"bb......bb..",
+"kk......kk..",
+"kkk.....kkk.",
+"............",
+"............",
+"............"],
+[ // walk b
+"....oooo....",
+"...oooooo...",
+"...oOOOOo...",
+"...OOkOkO...",
+"...OOOOOO...",
+"....OOOO....",
+"..rrccccrr..",
+".rrccccccrr.",
+".rrccccccr..",
+".rrccccccr..",
+".rrcccccc...",
+"..rccccc.oo.",
+"..OcccccOok.",
+"...cccc.ook.",
+"...bbbb..k..",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...bbbb.....",
+"...kkkk.....",
+"..kkkkkk....",
+"............",
+"............"],
+]};
+
+SPR.dad = { w:14, h:40, frames: [
+[ // stand
+".....kkkk.....",
+"....kkkkkk....",
+"....kOOOOk....",
+"....OkOkOO....",
+"...kkk.kkk....",
+"....OOOOOO....",
+".....OOOO.....",
+"....ccccccc...",
+"...ccccccccc..",
+"..cccCccccccc.",
+"..cccCcccccccc",
+"..cccCccccccOO",
+"..cccCccccccOO",
+"..cccCcccccc..",
+"..cccCccccc...",
+"..cccCccccc...",
+"..OcccCcccc...",
+"..OcccCcccc...",
+"...cccccccc...",
+"...cccccccc...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...bbb..bbb...",
+"...kkk..kkk...",
+"..kkkk..kkkk..",
+".............."],
+[ // walk a
+".....kkkk.....",
+"....kkkkkk....",
+"....kOOOOk....",
+"....OkOkOO....",
+"...kkk.kkk....",
+"....OOOOOO....",
+".....OOOO.....",
+"....ccccccc...",
+"...ccccccccc..",
+"..cccCccccccc.",
+"..cccCcccccccc",
+"..cccCccccccOO",
+"..cccCccccccOO",
+"..cccCcccccc..",
+"..cccCccccc...",
+"..cccCccccc...",
+"..OcccCcccc...",
+"..OcccCcccc...",
+"...cccccccc...",
+"...cccccccc...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"..bbbbbbbbbb..",
+"..bbb....bbb..",
+".bbb......bbb.",
+".bbb......bbb.",
+"bbb........bbb",
+"bbb........bbb",
+"bbb........bbb",
+"kkk........kkk",
+"kkkk......kkkk",
+"..............",
+"..............",
+"..............",
+"..............",
+"..............",
+"..............",
+"..............",
+".............."],
+[ // walk b
+".....kkkk.....",
+"....kkkkkk....",
+"....kOOOOk....",
+"....OkOkOO....",
+"...kkk.kkk....",
+"....OOOOOO....",
+".....OOOO.....",
+"....ccccccc...",
+"...ccccccccc..",
+"..cccCccccccc.",
+"..cccCcccccccc",
+"..cccCccccccOO",
+"..cccCccccccOO",
+"..cccCcccccc..",
+"..cccCccccc...",
+"..cccCccccc...",
+"..OcccCcccc...",
+"..OcccCcccc...",
+"...cccccccc...",
+"...cccccccc...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"...bbbbbbbb...",
+"....kkkkkk....",
+"...kkkkkkkk...",
+"..............",
+"..............",
+"..............",
+"..............",
+"..............",
+".............."],
+]};
+
+SPR.gus = { w:14, h:34, frames: [[
+".....wwww.....",
+"....wwwwww....",
+"...wwwwwwww...",
+"...wwkkwkkw...",
+"...wwkkwkkw...",
+"...wwwwwwww...",
+"..wwwwwwwwww..",
+"..wwwwwwwwww..",
+".wwwwwwwwwwww.",
+".wwwooooooww..",
+".wwwoooooow...",
+".wwwooooooww..",
+".wwwoooooowwww",
+".wwwooooooww.w",
+".wwwoooooowwww",
+".wwwooooooww..",
+".wwwooooooww..",
+".wwwooooooww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+".wwwwwwwwwww..",
+"..kkk....kkk..",
+".............."]]};
+
+SPR.cat = { w:14, h:10, frames: [[
+".l..........l.",
+".ll........ll.",
+".llllllllllll.",
+".lkl.llll.lkl.",
+".llllllllllll.",
+"..llllllllll..",
+"..llllllllll..",
+"..llllllllll..",
+"..ll.ll.ll.l..",
+".............."]]};
+
+SPR.spider = { w:7, h:7, frames: [[
+"...k...",
+"k.kkk.k",
+".kkwkk.",
+"k.kkk.k",
+".k...k.",
+"k.....k",
+"......."]]};
+
+SPR.sign = { w:12, h:14, frames: [[
+"cccccccccccc",
+"cwwwwwwwwwwc",
+"cwcwcwcwcwwc",
+"cwwwwwwwwwwc",
+"cwwcwcwcwcwc",
+"cwwwwwwwwwwc",
+"OOOOOOOOOOOO",
+"cccccccccccc",
+".d........d.",
+".d........d.",
+".d........d.",
+".d........d.",
+".d........d.",
+".d........d."]]};
+
+SPR.pumpkin_dark = { w:10, h:9, frames: [[
+"....gg....",
+"..oooooo..",
+".oooooooo.",
+"oooooooooo",
+"oookoookoo",
+"oooooooooo",
+"ookoooooko",
+".ookkkkoo.",
+"..oooooo.."]]};
+
+SPR.pumpkin_lit = { w:10, h:9, frames: [[
+"....gg....",
+"..OOOOOO..",
+".OOOOOOOO.",
+"OOOOOOOOOO",
+"OOOyOOOyOO",
+"OOOOOOOOOO",
+"OOyOOOOOyO",
+".OOyyyyOO.",
+"..OOOOOO.."]]};
+
+SPR.candle = { w:6, h:10, frames: [[
+"..y...",
+".yyy..",
+"..y...",
+"..w...",
+"..w...",
+"..w...",
+"..w...",
+".lll..",
+"llllll",
+"......"]]};
+
+SPR.jar = { w:8, h:10, frames: [[
+".llllll.",
+".dddddd.",
+"CyCCCCyC",
+"CCCyCCCC",
+"CyCCCCCy",
+"CCCCyCCC",
+"CCyCCCyC",
+"CCCCCCCC",
+".CCCCCC.",
+"........"]]};
+
+SPR.glasses = { w:9, h:4, frames: [[
+"kkk.k.kkk",
+"k.kkkkk.k",
+"kkk...kkk",
+"........."]]};
+
+SPR.candy = { w:8, h:5, frames: [[
+"p.pppp.p",
+"ppppppp.",
+".ppOOppp",
+"ppppppp.",
+"p.pppp.p"]]};
+
+SPR.bucket = { w:9, h:8, frames: [[
+"..ooooo..",
+".o.....o.",
+"OOOOOOOOO",
+"OOkOOOkOO",
+"OOOOOOOOO",
+".OOkkkOO.",
+".OOOOOOO.",
+"..OOOOO.."]]};
+
+SPR.dadicon = { w:8, h:8, frames: [[
+"..kkkk..",
+".kOOOOk.",
+".OkOkOO.",
+"..OOOO..",
+".cccccc.",
+"cccccccc",
+".bbbbbb.",
+".bb..bb."]]};
+
+// ---------------------------------------------------------------- SCREENS
+// Hotspot x,y,w,h are in 320x200 game pixels. Adjust to your backgrounds.
+// 'spot' hotspots are where sprites get drawn too (sx, sy = sprite bottom-centre).
+const SCREENS = {
+  street: {
+    bg: 'assets/bg/street.png', placeholder: [1, 2, 8],
+    walk: { y0: 166, y1: 192 },
+    start: { x: 70, y: 180 },
+    exits: { right: 'bean' },
+    hotspots: {
+      house:     { x: 0,   y: 28,  w: 58,  h: 120, name: 'our house', syn: ['home','dads house','dad house','our porch light','windows'] },
+      porch:     { x: 12,  y: 118, w: 44,  h: 30,  name: 'porch', syn: ['step','steps','our step'] },
+      candle:    { x: 19,  y: 127, w: 11,  h: 13,  name: 'candle', syn: ['light'], item: true, sx: 25, sy: 140 },
+      lawn:      { x: 0,   y: 148, w: 46,  h: 26,  name: "our lawn", syn: ['lawn','grass','yard','our yard','front lawn'] },
+      neighbour: { x: 208, y: 56,  w: 90,  h: 96,  name: "the neighbours' house", syn: ['neighbour','neighbor','neighbours','neighbors','neighbour house','door','their door','knock','mrs patel','patel'], as: { talk: 'knock on their door' } },
+      pumpkin:   { x: 246, y: 136, w: 18,  h: 18,  name: 'pumpkin', syn: ['jack o lantern','jackolantern','lantern','pumpkins','their pumpkin'], sx: 255, sy: 152 },
+      nlawn:     { x: 186, y: 150, w: 134, h: 18,  name: "the neighbours' lawn", syn: ['their lawn','neighbour lawn','neighbor lawn','their grass','their yard'] },
+      pole:      { x: 230, y: 0,   w: 90,  h: 82,  name: 'big tree', syn: ['tree','maple','hydro pole','pole','post','branches'] },
+      wcat:      { x: 243, y: 66,  w: 20,  h: 32,  name: 'upstairs window', syn: ['window','lit window','upstairs','curtains','cat in the window','window cat'], sx: 252, sy: 95 },
+      leaves:    { x: 225, y: 154, w: 95,  h: 26,  name: 'drift of leaves', syn: ['leaves','leaf','leaf pile','pile of leaves','drift','gutter'] },
+      mitten:    { x: 261, y: 160, w: 24,  h: 16,  name: 'mitten', syn: ['red mitten','lost mitten','glove'], item: true, when: 'mittenSeen', sx: 272, sy: 174 },
+      street:    { x: 30,  y: 168, w: 290, h: 32,  name: 'street', syn: ['road'] },
+    }
+  },
+  bean: {
+    bg: 'assets/bg/bean.png', placeholder: [1, 6, 8], scale: 1.5,
+    walk: { y0: 150, y1: 190 },
+    start: { x: 26, y: 172 },
+    exits: { left: 'street', right: 'market' },
+    hotspots: {
+      bean:    { x: 36,  y: 0,   w: 216, h: 150, name: 'the Bean', syn: ['coffee shop','cafe','shop','building'] },
+      door:    { x: 182, y: 48,  w: 40,  h: 98,  name: 'door', syn: ['front door','doorway','inside','go inside','enter'] },
+      spider:  { x: 172, y: 54,  w: 14,  h: 14,  name: 'spider', syn: ['web','little spider','tiny spider','bug'], item: true, sx: 179, sy: 68 },
+      window:  { x: 56,  y: 42,  w: 126, h: 76,  name: 'window', syn: ['big window'] },
+      gus:     { x: 188, y: 104, w: 26,  h: 42,  name: 'Gus', syn: ['ghost','barista','man','sheet'], sx: 201, sy: 146 },
+      table:   { x: 88,  y: 120, w: 58,  h: 22,  name: 'patio table', syn: ['table','patio'] },
+      cat:     { x: 102, y: 110, w: 24,  h: 14,  name: 'cat', syn: ['[cat]','kitty','pet','the cat'], sx: 114, sy: 124 },
+      glasses: { x: 102, y: 116, w: 20,  h: 10,  name: 'glasses', syn: ['spectacles','specs'], item: true, when: 'catMoved', sx: 114, sy: 126 },
+      planter: { x: 15,  y: 120, w: 84,  h: 38,  name: 'planter', syn: ['planter box','flower box','flowers','box'] },
+      tot:     { x: 281, y: 146, w: 32,  h: 46,  name: 'the dinosaur', syn: ['dinosaur','kid','child','trick or treater','trick-or-treater','other kid','costume kid','girl','boy'], sx: 296, sy: 190 },
+      street:  { x: 0,   y: 158, w: 320, h: 42,  name: 'sidewalk', syn: ['street','road','pavement'] },
+    }
+  },
+  market: {
+    bg: 'assets/bg/market.png', placeholder: [1, 6, 8],
+    walk: { y0: 174, y1: 194 },
+    start: { x: 26, y: 184 },
+    exits: { left: 'bean', right: 'school' },
+    hotspots: {
+      market:    { x: 36,  y: 48,  w: 250, h: 116, name: 'the market', syn: ['stall','stalls','farmers market','awning','shop','building'] },
+      scarecrow: { x: 88,  y: 134, w: 34,  h: 48,  name: 'the Scarecrow', syn: ['scarecrow','straw man','candidate','corn guy'], sx: 105, sy: 182 },
+      hay:       { x: 208, y: 116, w: 66,  h: 52,  name: 'hay bales', syn: ['hay','bales','bale','straw'] },
+      squirrel:  { x: 244, y: 108, w: 28,  h: 22,  name: 'squirrel', syn: ['grey squirrel','acorn','rodent','tail'], unless: 'squirrelGone', sx: 258, sy: 128 },
+      pumpkins:  { x: 254, y: 138, w: 66,  h: 34,  name: 'pile of pumpkins', syn: ['pumpkins','pumpkin pile','heap','big pumpkin'] },
+      stalls:    { x: 60,  y: 108, w: 150, h: 58,  name: 'dark stalls', syn: ['stall','dark','under the awning','crates','shadow','back of the stalls'] },
+      pole:      { x: 10,  y: 0,   w: 24,  h: 168, name: 'hydro pole', syn: ['pole','post','wires','hydro'] },
+      grass:     { x: 40,  y: 162, w: 256, h: 16,  name: 'grass strip', syn: ['grass','verge','strip','lawn'] },
+      street:    { x: 0,   y: 178, w: 320, h: 22,  name: 'road', syn: ['street','pavement','sidewalk'] },
+    }
+  },
+  school: {
+    bg: 'assets/bg/school.png', placeholder: [1, 8, 7],
+    walk: { y0: 186, y1: 197 },
+    start: { x: 40, y: 192 },
+    exits: { left: 'market' },
+    hotspots: {
+      school:  { x: 8,   y: 50,  w: 304, h: 96,  name: 'the school', syn: ['big school','building','old school','schoolhouse'] },
+      lantern: { x: 142, y: 0,   w: 26,  h: 24,  name: 'the Great Pumpkin Lantern', syn: ['lantern','great lantern','pumpkin lantern','big pumpkin','pumpkin','top','tower top'] },
+      tower:   { x: 126, y: 0,   w: 56,  h: 68,  name: 'clock tower', syn: ['steeple','spire','bell tower','belltower','clock'] },
+      stairs:  { x: 92,  y: 138, w: 136, h: 50,  name: 'stairs', syn: ['steps','staircase','stair','big stairs','climb'] },
+      bigdoor: { x: 124, y: 96,  w: 72,  h: 46,  name: 'big doors', syn: ['door','doors','wooden door','wooden doors'] },
+      plaque:  { x: 108, y: 158, w: 22,  h: 28,  name: 'plaque', syn: ['sign post','bronze plaque','post','inscription','writing'] },
+      plaza:   { x: 0,   y: 186, w: 320, h: 14,  name: 'yard', syn: ['ground','square','stones','street','plaza'] },
+    }
+  }
+};
+
+// ---------------------------------------------------------------- SCRIPT
+// Every line of text lives here. Edit freely. No em dashes.
+const TXT = {
+  title: ["PIP'S QUEST", "A Royal City Wander"],
+  intro: [
+    "It's Halloween night in the Royal City. That's Guelph. We call it that because it's royal.",
+    "Every year the Great Pumpkin Lantern on top of the school lights up, and THAT is when trick-or-treating starts. Everyone knows this.",
+    "Tonight it hasn't lit. Dad looked out the window and said \"huh\". Then he said \"hm\". Then he got his shoes on.",
+    "So. Pip. [costume] on. Bucket in hand. Dad beside you with a bundle of his signs under one arm, because he's running for school trustee and signs don't put up themselves.",
+    "Let's go find out what happened to that lantern.",
+    "Arrow keys to walk about. Everything else you type.",
+    "Type LOOK to see what is here. Then LOOK AT THE CANDLE, or TAKE THE CANDLE, or USE THE CANDLE ON THE PUMPKIN. Type BUCKET to see what you are carrying.",
+    "And if you ever get stuck, type ASK DAD. He loves being asked."
+  ],
+  unknown: [
+    "Hm. Hmmmm. Not sure what you mean, bud.",
+    "That's a new one. Try something like LOOK AT, TAKE, USE, or TALK TO.",
+    "Dad tilts his head. \"Say again?\"",
+    "The narrator didn't catch that. The narrator is a little bit of a goose."
+  ],
+  cantTake: ["That's staying right where it is.", "No need to take that. It's doing fine.", "Nah. Leave it be."],
+  cantUse: ["That doesn't do anything here. Worth a try though!", "Nope. Good thinking, wrong spot.", "You hold it up. Nothing happens. Nothing minds."],
+  cantTalk: ["It doesn't say anything back. Which is fair.", "You say hi. It's a thing, so it stays quiet. Polite, though."],
+  nothingHere: ["Nothing like that here."],
+  inventoryEmpty: "Your bucket is empty. For now!",
+  inventoryTitle: "In the bucket:",
+  signsLeft: n => n === 1 ? "One sign left in the bundle." : `${n} signs left in the bundle.`,
+
+  // DAD: idle lines per screen (when nothing's unsolved), and hint tiers per puzzle.
+  dadIdle: {
+    street: ["\"Nice night for it, eh?\"", "\"Look at that drift of leaves by the curb. Proper pile, that.\"", "\"Think the lantern's this way. Let's go right.\""],
+    bean:   ["\"The Bean. Beanie beanie beanie.\"", "\"Gus makes a good coffee. Terrible foam, good coffee.\"", "\"The school is just up the way. When you're ready.\""],
+    market: ["\"Love this market. Could eat a whole squash.\"", "\"The school is just up the way, kiddo.\"", "\"Say hello to the fella in the hat.\""],
+    school: ["\"Big school. Big stairs. Big night.\"", "\"You've done so well, Pip. Honestly.\"", "\"Up we go, whenever you're ready.\""],
+  },
+  dadHints: {
+    // street
+    pumpkinDark: ["\"Mrs. Patel's pumpkin is out. Bit sad, isn't it. Wonder if there's a light around.\"",
+                  "\"Candles live on porches on Halloween. Ours is right there.\"",
+                  "\"Grab the candle off our porch and use it on the pumpkin, bud.\""],
+    knock:       ["\"Their pumpkin's lit now. Bet they'd love a knock.\"",
+                  "\"Go on. Knock on the neighbours' door.\"",
+                  "\"Walk over and TALK TO the neighbours. They've got something for you.\""],
+    signA:       ["\"We've got signs to put up, remember? Start with somewhere we definitely have permission.\"",
+                  "\"Our lawn, kiddo. Ours. I'm pretty sure I'll say yes.\"",
+                  "\"PLACE SIGN on our lawn.\""],
+    // bean
+    spider:      ["\"I'm not going near that door. There's a... there's a situation on it.\"",
+                  "\"Look, it's tiny, I know it's tiny, it's just VERY tiny. Maybe say hello to it? You're braver than me.\"",
+                  "\"TALK TO the spider, bud. I'll be right here. By the window. Watching. Supportively.\""],
+    glasses:     ["\"Gus can't see a thing without his glasses. Where would glasses even go?\"",
+                  "\"That cat on the table looks very pleased about something.\"",
+                  "\"Pet the cat. Cats roll over when you pet them. Then look what's underneath.\""],
+    giveGlasses: ["\"You've got Gus's glasses! He's going to be thrilled.\"",
+                  "\"USE the glasses on Gus, kiddo.\""],
+    signB:       ["\"That planter would be a grand spot for a sign. Have to ask Gus first though.\"",
+                  "\"TALK TO Gus about the sign, then PLACE SIGN on the planter.\""],
+    // market
+    scarecrow:   ["\"There is somebody standing out front in a hat. Go on, say hello.\"",
+                  "\"He looks like he wants to tell you something. Scarecrows usually do.\"",
+                  "\"TALK TO THE SCARECROW, kiddo.\""],
+    signD:       ["\"That grass out front would take a sign nicely. He did say so.\"",
+                  "\"PLACE SIGN ON THE GRASS. A metre back, mind, he is a stickler.\""],
+    // school
+    stairs:      ["\"That's a lot of stairs.\" Dad looks at the stairs. The stairs look back.",
+                  "\"Tell you what. Hop up. I've carried heavier. Barely.\"",
+                  "\"USE DAD on the stairs. Or just ask me to carry you. Either works.\""],
+    light:       ["\"We've got the flame right there in the jar. Up top it goes.\"",
+                  "\"USE the jar on the lantern, Pip. This is the bit.\""],
+    noFlame:     ["\"Lantern's out, and we've got nothing to light it with. Yet.\"",
+                  "\"Somebody must have the flame. Gus at the Bean knows everything that happens on this street.\""],
+  },
+
+  // STREET
+  street: {
+    enter: "Our street. Pumpkins on every porch except one.",
+    look: {
+      house: "Our house. Porch light on, like always. Dad's bike is leaning on the rail.",
+      porch: "Our porch. A candle in a little holder, waiting for a pumpkin.",
+      porchNoCandle: "Our porch. The candle's gone because you took it. Correct.",
+      candle: "A stubby candle in a holder. Still lit. Dad says that's \"a bit of a fire thing, let's be careful\".",
+      lawn: "Our lawn. Dad mowed it this week. He mentioned it twice.",
+      lawnSigned: "Our lawn, with a DAN ATKINSON sign on it. Dad keeps glancing at it.",
+      neighbour: "The neighbours'. Mrs. Patel and her boys. Their porch is dark tonight.",
+      neighbourLit: "The neighbours'. Mrs. Patel is out on her step in a cardigan, looking very pleased with her pumpkin.",
+      pumpkin: "A big carved pumpkin with a lovely grin. Dark inside. Sad pumpkin.",
+      pumpkinLit: "The pumpkin is lit! Grinning like anything. Warm orange all over the porch.",
+      wcat: "An upstairs window with the lamp on behind it, and a very large ginger cat sitting in it like an ornament. It is watching you. It has been watching you for a while.",
+      wcatWaved: "The ginger cat in the window, one paw still half up, having decided that was enough for one evening.",
+      leaves: "A long drift of leaves banked up along the curb. The good kind. Crunchy all the way down.",
+      leavesSearched: "The leaves you have already been through, with a small red mitten sitting on top of them where you left it.",
+      leavesEmpty: "The leaves, thoroughly kicked. Nothing else in there but more leaves.",
+      mitten: "A small red woollen mitten. Not yours. Somebody out here has one cold hand.",
+      nlawn: "The neighbours' lawn. Tidy. Leaves raked into a pile the boys are going to jump in tomorrow.",
+      nlawnSigned: "The neighbours' lawn, now with a DAN ATKINSON sign on it. Mrs. Patel gave it a nod.",
+      pole: "The big maple on the corner. Half its leaves are on the ground. The other half are thinking about it.",
+      street: "Our street. Leaves everywhere. The good kind of mess.",
+    },
+    kickLeaves: ["You take a run at the leaves and go straight through the middle of them. They go everywhere. This is the correct way to deal with leaves.",
+                 "Dad: \"Oh that's a good one. That's a good one, bud.\"",
+                 "There is something red in what is left of the pile. A mitten."],
+    kickAgain: "You go through them again. Still excellent. Still only leaves.",
+    takeMitten: "You pick up the mitten and put it in the bucket. Somewhere out here there is a kid with one cold hand.",
+    wcatWave: ["You wave up at the ginger cat in the window.",
+               "The cat looks at you for a long, long moment.",
+               "Then it lifts one paw off the sill, holds it there, and puts it down again.",
+               "Dad: \"...Did that cat just wave back at you?\" It did. You both saw it.",
+               "The cat gets up, turns round twice, and sits back down facing the other way, which is cat for goodbye."],
+    wcatAgain: "You wave again. The cat has done its waving for tonight and you respect that.",
+    wcatTalk: "\"Hello, cat,\" you say, to a window on the first floor. The cat's tail goes once, left to right. That is a reply.",
+    takeCandle: "You take the candle. Carefully. Two hands. Dad nods.",
+    useCandlePumpkin: ["You lean in and light the pumpkin. The grin glows. The whole porch goes warm orange.",
+                       "Dad: \"Oh, that's better. That's much better.\"",
+                       "The neighbours' door opens. Mrs. Patel comes out onto the step in her cardigan, looks at her pumpkin, and puts both hands on her face.",
+                       "Mrs. Patel: \"Well, would you look at that.\" She is looking right at you."],
+    useCandleWrong: "The candle goes on pumpkins, kiddo. Nothing else needs lighting.",
+    knockDark: "You knock. Nobody comes. Dad: \"They're probably out back. Pumpkin's not even lit, look.\"",
+    knockLit: ["Mrs. Patel: \"Oh! Was that you, Pip? Well. WELL.\" She goes away and comes back with two candies. Two!",
+               "Mrs. Patel: \"One for now, one for after. And tell your dad the sign can go on my lawn if he likes.\""],
+    knockDone: "Mrs. Patel is still on her step, admiring her own pumpkin. Her boys are at the window behind her. One of them is upside down.",
+    candy: "Two candies, purple wrappers. You can hear them crinkle in the bucket.",
+    eatCandy: "Dad: \"After, bud. We're on a mission.\" He says it kindly. He also eyes the candy.",
+    poleSign: ["You lean a sign against the big maple.",
+               "Dad: \"Trees are for climbing, kiddo. Signs are for lawns. The bylaw's very firm on this.\" Back in the bundle it goes."],
+    streetSign: "Not in the middle of the road, Pip. Three cars would honk at once, in harmony.",
+    signA: ["You push the wire into our lawn. It wobbles. You straighten it. There.",
+            "Dad: \"Well, obviously.\" He's grinning though."],
+    signB_noAsk: "Dad: \"Have to ask first, bud. Even next door.\"",
+    signB: ["You push a sign into the neighbours' lawn, one big step back from the curb.",
+            "Mrs. Patel gives a thumbs up from the window. Dad gives one back. There's a lot of thumbs."],
+    tangle: ["You pull a sign out of the bundle. Two more come with it. Then another.",
+             "It's a sign hydra. Dad untangles it with the patience of a man who has done this before. \"Right. One at a time.\""],
+  },
+
+  // BEAN
+  bean: {
+    enter: "The Bean. Warm light in the window. Somebody inside is wearing a bedsheet.",
+    enterDad: "Dad stops on the sidewalk. \"Ah. Hm. So there's a spider.\"",
+    look: {
+      bean: "The Bean. Best coffee shop in Guelph, says Dad, who has not been to all of them but is confident.",
+      door: "The front door. A very small spider sits in the corner of the frame on a single strand of web.",
+      doorClear: "The front door. The spider has moved up to the corner and is waving. The door is all yours.",
+      spider: "A tiny spider. Honestly tiny. Big round eyes. It looks at you. You look at it.",
+      spiderHi: "The spider, up in the corner now, doing a little wave with one leg. Friends.",
+      spiderCarried: "In the bucket, holding on to the rim with two legs and waving with another one. Travelling well.",
+      doorEmpty: "The front door, with nothing on the frame at all, because the nothing is in your bucket.",
+      window: "Through the window: a man in a bedsheet with eyeholes, bumping gently into the espresso machine.",
+      windowDad: "Dad's face, pressed to the glass, giving you a thumbs up. He's not coming in. He's VERY supportive from out here.",
+      gus: "Gus. He runs the Bean. Tonight he's a ghost: bedsheet, two eyeholes, glasses on the OUTSIDE of the sheet. Except there are no glasses.",
+      gusGlasses: "Gus, glasses back on the outside of his sheet where they belong. He can see again. He's delighted about it.",
+      table: "A patio table. One cat on it. Sitting very, very still.",
+      cat: "[cat]. Sitting with the exact stillness of a cat that is on top of something.",
+      catMoved: "[cat], rolled over and purring like a small engine. Nothing under there now. Just cat.",
+      glasses: "A pair of round glasses, slightly warm. Cat warm.",
+      planter: "A planter box by the patio, full of orange mums. Good soil. Sign soil.",
+      tot: "A kid in a dinosaur costume, a bit smaller than you, holding a pillowcase with about four things in it. One hand is in a mitten. The other hand is up a sleeve.",
+      totWarm: "The dinosaur, both hands in mittens now, going through the pillowcase and reporting on it to nobody in particular.",
+      planterSigned: "The planter, with a DAN ATKINSON sign standing proud among the mums. One metre from the curb, darling.",
+      street: "The sidewalk outside the Bean. A little chalk drawing of a pumpkin. Somebody's good.",
+    },
+    talkSpider: ["You crouch down. \"Hi, spider.\"",
+                 "The spider lifts one leg. It waves. Then it scoots up its thread to the top corner, out of the way, still waving.",
+                 "Dad, from the sidewalk: \"Did it WAVE? Okay. Okay okay okay. That's... that's actually lovely. I'm still not coming in.\""],
+    talkSpiderAgain: "You wave. The spider waves. This could go on all night.",
+    takeSpiderEarly: ["You put your hand out. The spider does not get on it.",
+                      "Fair enough. You have not been introduced."],
+    takeSpider: ["You hold your hand flat under the thread and the spider walks straight on, eight feet, no fuss, like it has been waiting all evening for a lift.",
+                 "You tip it gently into the bucket, where it sits between the candy and the side, looking pleased with the arrangement.",
+                 "Dad, from the sidewalk, in a voice that is trying very hard: \"Is it. Is it in the bucket. Okay. Okay that's fine. That's a normal thing.\""],
+    spiderDad: ["You walk over and hold the bucket up. Dad leans back about as far as a person can lean and still be standing.",
+                "\"Dad,\" you say. \"It's more scared of you than you are of it.\"",
+                "Dad looks at the spider. The spider looks at Dad. Neither of them moves.",
+                "Dad: \"...Is it though? Is it really? Because I'm quite scared.\" But he crouches down, which he has not done all night, and gets his face properly close.",
+                "\"Hello,\" says Dad, to a spider. \"Sorry about earlier.\" The spider waves one leg at him and Dad makes a noise like a kettle.",
+                "It goes up your sleeve and off along the wall, home. Dad stands up, brushes his knees, and does not go anywhere near the window."],
+    spiderDadAgain: "Dad glances at the door frame. \"We're good, me and that spider. We have an understanding.\"",
+    spiderDadAgainHeld: "Dad looks into the bucket and only leans back a little bit. \"Hello again. Still doing a great job.\"",
+    spiderElse: "The spider sits in the bucket and declines to get involved.",
+    doorBlocked: "Dad: \"I'll be right out here, bud. By the window. If you need me just holler.\" You can go in whenever you like. The spider is up in the corner now.",
+    doorSpider: "The spider is right there in the doorway, looking at you. It seems like it wants to say hello before anyone goes past.",
+    talkTot: ["\"Nice dinosaur,\" you say.",
+              "\"Thank you,\" says the dinosaur. \"My mum made the tail. I lost a mitten.\"",
+              "The dinosaur holds up one hand in a red mitten and one hand pulled up inside a sleeve, by way of evidence.",
+              "\"It's red,\" says the dinosaur. \"It was on my hand and then it was not on my hand.\""],
+    talkTotAgain: "The dinosaur: \"Still one mitten. If you see a red one it is mine. It has a stripe.\"",
+    talkTotWarm: "The dinosaur, waving a mittened hand: \"Two mittens!\" This remains the headline.",
+    giveMitten: ["You hold out the red mitten. The dinosaur looks at it the way you look at the big pumpkin at the market.",
+                 "\"THAT IS MY MITTEN.\"",
+                 "It goes straight on. The dinosaur holds both hands up in front of its face and turns them round, checking.",
+                 "\"You can have two of my things,\" says the dinosaur, and puts two candies in your bucket before you can say anything about it.",
+                 "Dad, quietly, somewhere behind you: \"That's my kid, that is.\""],
+    enterBean: "You step inside. Warm. Smells like cinnamon. Gus is feeling his way along the counter.",
+    talkGusBlind: ["Gus: \"Hello? Someone's there. Small someone. Is that Pip? I'd know that bucket anywhere. I can't see a THING.\"",
+                   "Gus: \"I put my glasses on the outside of the sheet, very clever, and then I took the sheet off to steam the milk, and then... well. Then they were gone.\"",
+                   "Gus: \"Also I may have borrowed the flame from the big lantern. To keep the milk warm. It's in a jar. I feel terrible. I was going to put it back, I just couldn't SEE.\""],
+    talkGusBlindAgain: "Gus: \"Any sign of my glasses? I've checked the counter nine times. The counter is not where they are.\"",
+    giveGlasses: ["You hand Gus his glasses. He puts them on the outside of the sheet. Blinks.",
+                  "Gus: \"PIP. There you are! Where were they?\" You point at the cat. Gus: \"[cat]. Of course. Of course it was.\"",
+                  "Gus: \"Right. The flame.\" He hands you a jar with a small bright flame flickering inside. Warm in your hands. \"Take it up to the lantern, would you? And tell it I'm sorry.\""],
+    talkGusAfter: "Gus: \"Go on, Pip, get that lantern lit. There's a hot chocolate here with your name on it after.\"",
+    talkGusSign: "Gus: \"A sign? In my planter? Only if it's one metre from the curb, darling. Those are the rules and I love rules.\" He winks through the eyehole. That's a yes.",
+    talkCat: ["You pet [cat]. [cat] considers this. Then [cat] rolls over with a thump and purrs like a little motor.",
+              "Under where [cat] was sitting: a pair of round glasses."],
+    talkCatAgain: "You pet [cat] again. [cat] permits it.",
+    beCat: ["You scratch [cat] under the chin. [cat] looks at you for a long, long moment.",
+            "And then - this is going to be difficult to explain to Dad - you are [cat].",
+            "Arrow keys. Go on. Four legs, very low to the ground, and everything smells ENORMOUS. Press ESCAPE, or tap, when you want to be Pip again."],
+    catBack: "You are Pip again. [cat] is back by the table, washing one paw, pretending absolutely none of that happened.",
+    takeGlasses: "You take the glasses. [cat] watches, pretending not to.",
+    jar: "A jar with a small bright flame in it. It's warm and it moves like it's thinking. The Great Pumpkin Lantern's flame.",
+    planterNoAsk: "Dad: \"Ask Gus first, kiddo. His planter.\"",
+    planterSign: ["You press the wire into the planter soil, a big step back from the curb.",
+                  "Gus: \"One metre! Look at that! A professional!\" Dad looks very pleased from the sidewalk."],
+    streetSign: "Not on the sidewalk. That's for feet.",
+    beanSign: "Not on the building. Walls are not lawns.",
+  },
+
+  // MARKET
+  market: {
+    enter: "The farmers market. Apples, squash, hay bales, and a pile of pumpkins the size of a small car.",
+    look: {
+      market: "The market stall, all under one long stripy awning. It smells like apples and cold air.",
+      hay: "Hay bales stacked like big scratchy stairs. You are not allowed to climb them. You have asked. Twice.",
+      pumpkins: "A heap of pumpkins. One of them is enormous and has a ribbon on it, so it won something.",
+      squirrel: "A grey squirrel on top of the hay bales, sitting up with an acorn held in both front paws like a sandwich. It stops chewing when you look at it. It does not stop looking at you.",
+      squirrelFed: "The top of the hay bales, empty. The squirrel is somewhere up the maple with a whole candy to itself and no intention of coming back down tonight.",
+      squirrelGone: "The top of the hay bales, with no squirrel on it, on account of the shouting.",
+      pole: "A hydro pole. Wires going off in four directions at once. Dad looks at it the way he looks at every hydro pole.",
+      grass: "A strip of grass along the front of the market. Good grass. Flat, soft, nothing buried in it. Sign grass.",
+      grassSigned: "The grass strip, with a DAN ATKINSON sign standing in it. The Scarecrow says it brings up the tone.",
+      scarecrow: "A scarecrow. Standing up, stitched smile, very serious hat. Propped by his boot is a sign: VOTE FOR CORN.",
+      scarecrowMet: "The Scarecrow, standing a bit taller than before. Candidates do that once somebody has listened.",
+      stallsPlain: "The back of the stalls, under the awning. It is properly dark under there. Something moved. Probably a draught. Probably.",
+      stallsDone: "The back of the stalls, with a very small cat asleep in a crate of straw where you left her.",
+      street: "The road past the market. Leaves all the way across it."
+    },
+    talkScarecrow: ["\"Evening!\" says the Scarecrow. \"Don't be alarmed. I'm not a spooky one. I'm a civic one.\"",
+                    "Scarecrow: \"I'm running for office. My sign's right there. VOTE FOR CORN.\"",
+                    "You ask what his platform is. The Scarecrow takes a long, satisfied breath.",
+                    "Scarecrow: \"More corn.\"",
+                    "You wait. There is quite a lot of waiting.",
+                    "Scarecrow: \"That's it. That's the platform. I have been very clear about it.\"",
+                    "Dad is trying extremely hard to keep his face normal.",
+                    "Scarecrow: \"Your dad's running too, isn't he. Put one of his up on the grass there. Professional courtesy. Just mind it's a metre back from the curb. I'm a stickler.\""],
+    talkScarecrowAgain: "Scarecrow: \"More corn,\" he says, in case you have forgotten the platform. You have not forgotten the platform.",
+    scarecrowBusy: "That is the Scarecrow's grass, and the Scarecrow is right there. Say hello first.",
+    grassSign: ["You push the wire into the grass strip, a good big step back from the curb.",
+                "Scarecrow: \"A METRE. Look at that. Textbook.\" He cannot clap, being a scarecrow, but he conveys clapping."],
+    poleSign: ["You lean a sign against the hydro pole.",
+               "Dad: \"Not on a pole, kiddo. That one is an actual bylaw, not just me being fussy.\" Back in the bundle it goes."],
+    streetSign: "Not on the road, Pip. The road is for cars and for leaves.",
+    haySign: "Dad: \"It would fall straight over. Hay is not known for its grip.\"",
+    stallsLit: ["You hold the jar up and the little flame throws light right to the back of the stalls.",
+                "There is a kitten asleep in a crate of straw. Tiny. Grey. Absolutely out cold.",
+                "Dad, very quietly: \"Oh, would you look at that.\" He takes a photo with no flash, which is the most careful thing he has done all night.",
+                "You put the jar away before you wake her."],
+    stallsAgain: "The kitten is still there, still asleep, still the best thing at this market.",
+    talkSquirrel: ["\"Hello,\" you say to the squirrel.",
+                   "The squirrel does not say hello. The squirrel turns the acorn round once, which might mean anything.",
+                   "Dad: \"I think that's the most attention a squirrel has ever paid me. It's not even looking at me. It's looking at your bucket.\""],
+    talkSquirrelAgain: "The squirrel chatters at you, fast and cross and quite rude, and then goes back to the acorn.",
+    squirrelCandy: ["You put a candy down on the corner of the hay bale and step back, the way you are supposed to.",
+                    "The squirrel comes down the bales in four hops, takes the candy in both paws, and sits up with it.",
+                    "It looks at the candy. It looks at you. It looks at the candy.",
+                    "Then it goes up the bales, into the maple and out of sight, with the candy, at a speed that suggests it was never going to share.",
+                    "Dad: \"Well. That's gone. Worth it though.\" It was worth it."],
+    squirrelShout: ["The squirrel does not wait to hear the rest of it. Up the bales, along the awning, into the tree, gone.",
+                    "Dad: \"Ah. Yeah. That'll do it.\""],
+    takeSquirrel: "You are not taking a squirrel. There is no version of this where you get to take a squirrel.",
+    takeThing: "That belongs to the market, and we are not a market."
+  },
+
+  // SCHOOL
+  school: {
+    enter: "The school on the hill. The Great Pumpkin Lantern sits at the very top of the clock tower. Dark.",
+    enterLit: "The school on the hill. The Great Pumpkin Lantern blazes at the top. The whole yard is orange.",
+    look: {
+      school: "The big stone school. It has been up here longer than anyone's grandparents. Dad went here. So did his dad.",
+      lantern: "The Great Pumpkin Lantern. Big as a car. Dark. No glow, no grin. Just waiting.",
+      lanternLit: "The Great Pumpkin Lantern, lit! You can see the grin from here. You can probably see it from Kitchener.",
+      tower: "The tower. Tall. The lantern's at the top and the stairs are... a lot of stairs.",
+      stairs: "Stone stairs, up and up. Your legs look at them and say \"hmmmm\".",
+      stairsDone: "The stairs. You went up them on Dad's shoulders. Highly recommended.",
+      bigdoor: "A big wooden door with iron bits. Closed. The lantern's not in there anyway, it's up top.",
+      plaque: "A bronze plaque on a stone post. Long loopy letters. Very long. Very loopy.",
+      plaqueRead: "The plaque. Dad read it out: \"Only a true heart may relight me. Also please use the handrail.\"",
+      plaza: "The stone yard in front of the school. Leaves skittering about.",
+    },
+    plaqueDad: ["You look at the plaque. The letters are long and loopy.",
+                "Dad reads it out: \"Only a true heart may relight me. Also please use the handrail.\" He nods. \"Sound advice.\""],
+    stairsAlone: "You start up. Four steps. Seven. Your legs file a complaint.",
+    useDadStairs: ["Dad: \"Hop up.\" You climb onto his shoulders. He takes the stairs one at a time, with the handrail, like the plaque said.",
+                   "At the top the wind is up and the city is all little lights below. Dad is a bit out of breath. \"Worth it,\" he says."],
+    useDadElse: "Dad: \"I'm here, bud. What do you need?\"",
+    useJarLantern: ["You open the jar. The little flame hops out like it's been waiting all night, and lands inside the Great Pumpkin Lantern.",
+                    "It catches. It grows. The grin fills with orange. And then, all across Guelph, porch by porch, every pumpkin that was waiting lights up too.",
+                    "Dad doesn't say anything for a second. Then: \"You did that, bud.\""],
+    useJarEarly: "The lantern's way up top. You'll need to get up there first.",
+    lanternNoJar: "You reach toward the lantern. It's dark and a bit cold. Nothing to light it with yet.",
+    stepsSign: "Dad: \"That's a school, bud.\" And it is public property anyway. No sign.",
+    plazaSign: "Not on the plaza. Public property, and also stone.",
+  },
+
+  finale: [
+    "From up here you can see all of it. Our street. The Bean, with Gus waving a tea towel out the door. Every pumpkin on every porch, lit.",
+    // Counted, not asserted: there are four places to put a sign and the
+    // line said three whatever you had actually done.
+    () => { const n = 4 - S.signs; return n === 0 ? "And not one sign up anywhere, which Dad has decided not to mention."
+      : n === 1 ? "And one small sign, exactly where you put it."
+      : `And ${['', 'one', 'two', 'three', 'four'][n]} small signs, exactly where you put them.`; },
+    // No full stop after this one: [funny thing Pip says] brings its own.
+    "Dad: \"Right. Trick or treating. Immediately. [funny thing Pip says]\"",
+  ],
+  credits: (score, signs) => [
+    "PIP'S QUEST",
+    "A Royal City Wander",
+    "",
+    // First name only. The campaign settled on publishing "Pip"; a
+    // surname beside the candidate's own name and the city identifies the
+    // child completely, and that was never the decision they made.
+    "Starring PIP",
+    "and DAD",
+    "",
+    `Score: ${score} of ${MAX_SCORE}`,
+    `Signs placed: ${signs} of 4`,
+    signs === 4 ? "A great, great many thanks to you." : "",
+    S.got.catplay ? "You were also, briefly, a cat." : "",
+    S.got.brave ? "Dad is no longer afraid of spiders. Mostly." : "",
+    S.got.mitten ? "Somewhere out there a dinosaur has two warm hands." : "",
+    S.got.wcat ? "A cat waved at you. That happened." : "",
+    "",
+    score < MAX_SCORE
+      ? `There are ${MAX_SCORE - score} points still out there, in things nobody told you about.`
+      : "Every single point. Nobody has ever done that before.",
+    "",
+    "Written with love by Ashley and Dad",
+    "Made in Guelph, the Royal City",
+    "",
+    "Happy Halloween, Pip.",
+    "",
+    "",
+    "Press Enter to play again",
+  ],
+};
+
+// ---------------------------------------------------------------- STATE
+const START = () => ({
+  screen: 'street', x: 40, y: 165, facing: 1,
+  score: 0, got: {}, flags: {}, inv: ['bucket'], signs: 4, placed: {}, names: {},
+  seenIntro: false, done: false,
+});
+let S = START();
+const SAVE_KEY = 'pipsquest-small-v1';
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
+function load() {
+  try {
+    const s = localStorage.getItem(SAVE_KEY); if (!s) return null;
+    const g = JSON.parse(s);
+    // A save from an older build is missing whatever was added since, and
+    // the code reads those keys without asking. Fill them in on the way in
+    // rather than guarding every use.
+    const d = START();
+    for (const k in d) if (g[k] === undefined || g[k] === null) g[k] = d[k];
+    return g;
+  } catch (e) { return null; }
+}
+// Save whenever the game goes away: the tab is closed or hidden, or the
+// overlay is shut and the iframe torn down. award() and goScreen() already
+// save at every scoring moment, so this is only the few steps since the
+// last one - but those few steps are exactly what a player notices losing.
+window.addEventListener('pagehide', () => { try { save(); } catch (e) {} });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { try { save(); } catch (e) {} } });
+
+// ---------------------------------------------------------------- ENGINE
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = true;
+// The canvas is 960x600 but the game thinks in 320x200, which is what every
+// hotspot, walk band and sprite position in this file is written in. Scaling
+// the context by 3 once here means none of them had to change.
+//
+// The backgrounds are the Midjourney renders cropped and resized, not EGA
+// quantised. They were prompted as Sierra-style pixel art and arrived looking
+// the part, so quantising them was spending detail to manufacture a look they
+// already had - at 320x200 the pumpkin on the porch step stopped reading as a
+// pumpkin at all. scenes/backgrounds.py is the whole pipeline now.
+const PX = 3;
+ctx.scale(PX, PX);
+const bgImgs = {};
+// Optional picture sprites. If assets/sprites/<name>.png exists it replaces the
+// hand-pixeled one. Make them with tools/sprite.py (RGBA, game-pixel height,
+// facing right, feet at the bottom row).
+const IMGSPR = {}; const IMGSPR_NAMES = ['hero', 'dad', 'gus', 'cat', 'spider', 'sign', 'pumpkin_dark', 'pumpkin_lit', 'candle', 'jar', 'patel', 'bucket', 'candy', 'glasses', 'dadicon', 'scarecrow', 'squirrel', 'mitten', 'trickortreater', 'window_cat'];
+for (const n of IMGSPR_NAMES) { const im = new Image(); im.src = 'assets/sprites/' + n + '.png'; im.onload = () => { IMGSPR[n] = im; }; im.onerror = () => {}; }
+function sprName(spr) { for (const k in SPR) if (SPR[k] === spr) return k; return null; }
+for (const k in SCREENS) { const im = new Image(); im.src = SCREENS[k].bg; im.onload = () => { bgImgs[k] = im; }; im.onerror = () => {}; }
+// The lit school is a second background rather than a screen: it replaces
+// school.png from the moment the lantern catches, and again under the
+// finale. Loaded the same guarded way, so a missing file falls back to the
+// old treatment instead of breaking the ending.
+{ const im = new Image(); im.src = 'assets/bg/school_lit.png'; im.onload = () => { bgImgs.school_lit = im; }; im.onerror = () => {}; }
+{ const im = new Image(); im.src = 'assets/bg/title.png'; im.onload = () => { bgImgs.title = im; }; im.onerror = () => {}; }
+
+let debug = false, tick = 0, walkTarget = null, keys = {}, msgQueue = [], msgOpen = null, bucketOpen = false, finaleState = null;
+// Which full-screen panel is up, if any: { k: 'help' | 'opts', pg: 0 }.
+// Pages are worked out from the line count rather than written in, because
+// the bitmap font is taller than the browser one it replaced and every
+// hand-counted page overflowed the moment it went in.
+let panel = null;
+const PANEL_ROWS = 13;
+function panelPages(k) {
+  const L = PANELS[k].lines(), out = [];
+  let page = [], para = [];
+  const flush = () => { if (para.length) { page = page.concat(para); para = []; } };
+  for (const l of L) {
+    para.push(l);
+    if (l !== '') continue;                       // still inside a paragraph
+    if (page.length + para.length > PANEL_ROWS) { // it will not fit: new page
+      while (page.length && page[page.length - 1] === '') page.pop();
+      if (page.length) out.push(page);
+      page = [];
+      while (para.length && para[0] === '') para.shift();
+    }
+    flush();
+  }
+  if (page.length + para.length > PANEL_ROWS) {
+    while (page.length && page[page.length - 1] === '') page.pop();
+    if (page.length) out.push(page); page = [];
+    while (para.length && para[0] === '') para.shift();
+  }
+  flush();
+  while (page.length && page[page.length - 1] === '') page.pop();
+  if (page.length) out.push(page);
+  return out.length ? out : [[]];
+}
+function panelNext() {
+  if (!panel) return;
+  const n = panelPages(panel.k).length;
+  panel = panel.pg + 1 < n ? { k: panel.k, pg: panel.pg + 1 } : null;
+}
+
+// Being the cat. A hidden bonus, and deliberately inert: it unlocks only
+// once the glasses are out from under her, so it can never interfere with
+// the one puzzle she is part of, and nothing done as the cat changes the
+// world. Exits are blocked while it runs.
+let catPlay = null;
+
+// Dad used to offer a hint after twenty-five seconds of quiet. The campaign
+// cut it: Pip is sharp, and a game that answers itself before you have
+// finished thinking is not a puzzle. Hints live behind ASK DAD and nowhere
+// else now.
+
+let dadX = 20, dadY = 165, dadFacing = 1, dadStep = 0;
+let awarded = {};
+
+// Twenty-three deeds at five points. Fourteen are the story: ten award()
+// calls plus the four signs, which is 70. Nine are secrets nobody is told
+// about - being the cat, the kitten in the stalls, counting the pumpkins,
+// hugging Dad, XYZZY, introducing Dad to the spider, waving at the cat in
+// the window, feeding the squirrel, and giving the lost mitten back - so
+// finishing the story leaves 45 points out there and a reason to go back
+// and poke at things.
+// One of the ten is the hidden one, so finishing the story leaves you on 60
+// of 65 and something still to find, the way the old games did it.
+// This read "of 50" in three places and a child who finished the game was
+// shown 60 of 50, which looks like a bug to the one person who must not
+// think the game is broken.
+const MAX_SCORE = 115;
+function award(key, pts) { if (awarded[key]) return; awarded[key] = true; S.score += pts; S.got[key] = true; flash = { t: 30, txt: '+' + pts }; save(); }
+let flash = null;
+
+function say(lines) { if (!Array.isArray(lines)) lines = [lines]; for (const l of lines) msgQueue.push(fill(typeof l === 'function' ? l() : l)); if (!msgOpen) nextMsg(); }
+function nextMsg() { msgOpen = msgQueue.length ? msgQueue.shift() : null; }
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function fill(s) { return renameText(s.replace(/\[cat\]/g, FILL.cat).replace(/\[costume\]/g, FILL.costume).replace(/\[funny thing Pip says\]/g, FILL.funny)); }
+
+// Fill these in. They are the only placeholders.
+const FILL = { cat: 'Valanice', costume: 'Super Kid suit', funny: 'Super Kid, away!' };
+
+// Renaming, from the Options panel. The three names are written out in full
+// all over the copy and inside template literals that were baked at load, so
+// a chosen name is swapped in at display time rather than at authoring time:
+// one pass over the finished line catches both. DEFNAMES is therefore both
+// the default and the word being searched for - do not change a default here
+// without changing the copy that spells it.
+const DEFNAMES = { hero: 'Pip', dad: 'Dad', cat: 'Valanice' };
+function nm(k) { return (typeof S !== 'undefined' && S && S.names && S.names[k]) || DEFNAMES[k]; }
+function renameText(t) {
+  if (typeof S === 'undefined' || !S || !S.names) return t;
+  for (const k in DEFNAMES) {
+    const v = S.names[k], d = DEFNAMES[k];
+    if (!v || v === d) continue;
+    t = t.replace(new RegExp('\\b' + d + "(?='s\\b|\\b)", 'g'), v)
+         .replace(new RegExp('\\b' + d.toUpperCase() + "(?='S\\b|\\b)", 'g'), v.toUpperCase());
+  }
+  return t;
+}
+function cleanName(v) {
+  const t = (v || '').replace(/[^A-Za-z0-9' -]/g, '').trim().slice(0, 14);
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+}
+
+function cur() { return SCREENS[S.screen]; }
+function hs(id) { return cur().hotspots[id]; }
+function has(item) { return S.inv.includes(item); }
+function give(item) { if (!has(item)) S.inv.push(item); }
+function drop(item) { S.inv = S.inv.filter(i => i !== item); }
+
+// walking
+// Pixels per frame. The loop runs at 15fps, which is the period feel and
+// stays. At the original 2 that was 30 pixels a second, so crossing the
+// street took eleven seconds and the six year old this is for spent most of
+// the game watching someone walk. At 4 it is five and a half, which is still
+// unhurried. Sierra shipped a walk-speed setting for the same reason.
+const STEP = 4;
+function clampWalk(x, y) { const w = cur().walk; return [Math.max(6, Math.min(314, x)), Math.max(w.y0, Math.min(w.y1, y))]; }
+function update() {
+  tick++;
+  if (S.flags.finalePending && !msgOpen && !msgQueue.length && !finaleState) { S.flags.finalePending = false; S.done = true; startFinale(); }
+  if (msgOpen || bucketOpen || panel || finaleState) return;
+  if (catPlay) {
+    let cx = 0, cy = 0;
+    if (keys.ArrowLeft) cx -= STEP; if (keys.ArrowRight) cx += STEP;
+    if (keys.ArrowUp) cy -= 1; if (keys.ArrowDown) cy += 1;
+    if (cx || cy) {
+      if (cx) catPlay.facing = cx > 0 ? 1 : -1;
+      const w = cur().walk;
+      catPlay.x = Math.max(6, Math.min(314, catPlay.x + cx));
+      catPlay.y = Math.max(w.y0, Math.min(w.y1, catPlay.y + cy));
+      catPlay.step++;
+    }
+    return;   // Pip stays where he is, Dad stays where he is, no exits
+  }
+  let dx = 0, dy = 0;
+  if (keys.ArrowLeft) dx -= STEP; if (keys.ArrowRight) dx += STEP; if (keys.ArrowUp) dy -= 1; if (keys.ArrowDown) dy += 1;
+  if (dx || dy) walkTarget = null;
+  if (walkTarget) {
+    const tx = walkTarget.x - S.x, ty = walkTarget.y - S.y;
+    if (Math.abs(tx) <= STEP && Math.abs(ty) <= 1) { S.x = walkTarget.x; walkTarget.onArrive && walkTarget.onArrive(); walkTarget = null; }
+    else { dx = Math.sign(tx) * Math.min(STEP, Math.abs(tx)); dy = Math.sign(ty) * Math.min(1, Math.abs(ty)); }
+  }
+  if (dx || dy) {
+    if (dx) S.facing = dx > 0 ? 1 : -1;
+    [S.x, S.y] = clampWalk(S.x + dx, S.y + dy);
+    S.walking = true;
+    // exits
+    const ex = cur().exits;
+    if (S.x >= 314 && ex.right) goScreen(ex.right, 'left');
+    else if (S.x <= 6 && ex.left) goScreen(ex.left, 'right');
+  } else S.walking = false;
+  // dad follows, a step behind - but never off the edge of the screen.
+  // Dad enters a screen just outside it and walks in, which is right when
+  // Pip walks on; stand still at the very edge, though, and his target
+  // was off-screen too, so Dad spoke his lines from nowhere. When there is
+  // no room behind Pip, Dad comes round to the other side of him.
+  const gap = 22 * S.facing;
+  let dtx = S.x - gap;
+  if (dtx < 14) dtx = S.x + 22; else if (dtx > 306) dtx = S.x - 22;
+  const dty = S.y + 2;
+  const ddx = dtx - dadX, ddy = dty - dadY;
+  if (Math.abs(ddx) > 2 || Math.abs(ddy) > 1) { dadX += Math.sign(ddx) * Math.min(2, Math.abs(ddx)); dadY += Math.sign(ddy); dadFacing = ddx !== 0 ? Math.sign(ddx) : dadFacing; dadStep++; }
+}
+function goScreen(name, side) {
+  S.screen = name; const sc = SCREENS[name];
+  S.x = side === 'left' ? 8 : 312; S.y = Math.max(sc.walk.y0, Math.min(sc.walk.y1, S.y));
+  dadX = side === 'left' ? -10 : 330; dadY = S.y + 2; walkTarget = null;
+  onEnter(); save();
+}
+// What a screen says when you arrive, and what LOOK repeats. Read off TXT by
+// screen name rather than a list of screens written out by hand: adding the
+// market broke both of the hand-written ones, and lookAround's returned
+// undefined, which say() then tried to call .replace on.
+// What LOOK says. Not a list of hotspots: a look around the place that
+// happens to name everything worth touching, so the player thinks "oh, a
+// candle" rather than reading an index. Each one knows what has already
+// happened, because a scene that describes a dark pumpkin after you have
+// lit it is worse than no scene at all.
+//
+// The rule when adding to these: every hotspot on the screen gets a mention
+// in the prose. If it is not in here, nobody will ever think to try it.
+// The narration box holds about six comfortable lines, so sentences are
+// packed up to roughly that and then a new box starts. Packing rather than
+// one-box-per-sentence, because "You can walk left or right" on its own is
+// a keypress for nothing.
+function pack(bits, max) {
+  const lim = max || 230, out = [];
+  for (const b of bits) {
+    if (out.length && (out[out.length - 1].length + 1 + b.length) <= lim) out[out.length - 1] += ' ' + b;
+    else out.push(b);
+  }
+  return out;
+}
+const SURVEY = {
+  street: f => {
+    const bits = ["Our street, and every porch on it has a pumpkin going except one."];
+    bits.push(has('candle')
+      ? "Our house is behind you, porch light on, and the candle off the step is in your bucket."
+      : f.pumpkinLit
+        ? "Our house is behind you with the porch light on."
+        : "Our house is behind you, porch light on, and there is a stubby candle sitting on the porch step.");
+    bits.push(f.pumpkinLit
+      ? "The neighbours' pumpkin is grinning its head off, and Mrs. Patel is out on her step in a cardigan admiring it."
+      : "The neighbours' house is across the way and their pumpkin is dark, which is the one that is wrong.");
+    bits.push("Our lawn is by the step and theirs is across from it, both of them flat and sign-shaped.");
+    bits.push(f.wcatWaved
+      ? "In the upstairs window over there, the ginger cat is sitting with its back to the street, which is its own business."
+      : "There is a lamp on in an upstairs window over there, and something large and ginger sitting in it, watching the pavement.");
+    bits.push("A big maple on the corner is letting go of its last leaves all over the road.");
+    bits.push(!f.mittenSeen
+      ? "They have banked up into a long drift of leaves along the curb, deep enough to go through properly."
+      : (has('mitten') || f.mittenBack)
+        ? "The drift of leaves along the curb has been thoroughly dealt with."
+        : "The drift of leaves along the curb has been kicked apart, and the small red mitten that was in it is lying on top.");
+    return pack(bits);
+  },
+  bean: f => {
+    const bits = ["The Bean, warm and yellow in the window, and somebody inside is wearing a bedsheet."];
+    bits.push(has('spider')
+      ? "The door frame is bare, on account of its spider being in your bucket."
+      : f.dadBrave
+        ? "The little spider is back up in the top corner of the door frame, and Dad nods at it on the way past like a neighbour."
+        : f.spiderHi
+          ? "The little spider has moved up to the top corner of the door frame and waves whenever you look at it."
+          : "There is a very small spider sitting right on the door frame, which is why Dad is standing where he is standing.");
+    bits.push(f.catMoved
+      ? (has('glasses') || f.gusGlasses
+          ? "The cat is flopped on the patio table, purring, with nothing underneath her any more."
+          : "The cat has rolled over on the patio table, and there is a pair of round glasses where she was sitting.")
+      : "A cat is sitting on the patio table out front, holding extremely still, the way cats do when they are on top of something.");
+    bits.push("Gus is in the doorway, and there is a planter box of orange mums by the sidewalk with very good soil in it.");
+    bits.push(f.mittenBack
+      ? "Further along the pavement, the kid in the dinosaur costume is going through a pillowcase with two mittened hands."
+      : "Further along the pavement there is another kid in a dinosaur costume, holding a pillowcase, with one hand up a sleeve.");
+    return pack(bits);
+  },
+  market: f => {
+    const bits = ["The farmers market, all under one long stripy awning. Crates of apples and squash out front, a wall of hay bales, and a heap of pumpkins with one enormous prize-winner on top."];
+    bits.push(f.foundKitten
+      ? "At the back of the stalls, in the dark, a very small cat is asleep in a crate of straw."
+      : "It is properly dark at the back of the stalls, further in than you can see.");
+    bits.push(f.metScarecrow
+      ? "The Scarecrow is standing by the front, looking pleased with himself and his platform."
+      : "A scarecrow is standing by the front with a sign propped against his boot. He does not look like a spooky one.");
+    if (!f.squirrelGone) bits.push("A grey squirrel is sitting up on top of the hay bales with an acorn, keeping an eye on your bucket.");
+    else if (f.squirrelFed) bits.push("The hay bales have no squirrel on them any more, because the squirrel has gone up a tree with your candy.");
+    else bits.push("The hay bales have no squirrel on them any more, because of the shouting.");
+    bits.push("There is a good flat strip of grass along the road, and a hydro pole on the left with wires going off in four directions.");
+    return pack(bits);
+  },
+  school: f => {
+    const bits = ["The school on the hill. Grey stone, a clock tower in the middle of it, and a wide flight of stone stairs going up to two big wooden doors."];
+    bits.push(f.lit
+      ? "The Great Pumpkin Lantern is blazing away at the top of the tower and the whole yard has gone orange."
+      : "The Great Pumpkin Lantern sits at the very top of the tower, dark and waiting.");
+    bits.push("There is a little stone post near the bottom of the steps with a bronze plaque on it, and leaves skittering about the yard.");
+    return pack(bits);
+  },
+};
+
+function enterText() {
+  const t = TXT[S.screen];
+  return (S.screen === 'school' && S.flags.lit) ? t.enterLit : t.enter;
+}
+function onEnter() {
+  const n = S.screen;
+  if (S.flags['seen_' + n]) return;
+  S.flags['seen_' + n] = true;
+  say(n === 'bean' ? [TXT.bean.enter, TXT.bean.enterDad] : enterText());
+}
+
+// ---------------------------------------------------------------- DRAW
+function drawSprite(spr, frame, x, y, flip, scale) { // x,y = bottom-centre
+  const nm = sprName(spr), im = nm && IMGSPR[nm];
+  if (im) return drawImgSprite(im, frame, x, y, flip, scale);
+  const f = spr.frames[frame % spr.frames.length]; const w = spr.w, h = spr.h;
+  const left = Math.round(x - w / 2), top = Math.round(y - h);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const ch = f[r][flip ? w - 1 - c : c]; const p = PAL[ch]; if (p == null) continue;
+    ctx.fillStyle = EGA[p]; ctx.fillRect(left + c, top + r, 1, 1);
+  }
+}
+// `scale` is the per-screen actor size. Sprite heights are global but the
+// backgrounds are not: the street recedes to a vanishing point so figures
+// are small, while the Bean is a shopfront with almost no depth, and the
+// same Pip looked like a doll outside it. One number per screen rather
+// than a second set of sprites.
+function drawImgSprite(im, frame, x, y, flip, scale) {
+  // The file is PX times the logical size, so that a sprite keeps its detail
+  // on a 960x600 canvas while the game goes on thinking in 320x200. Source
+  // rectangles are therefore in file pixels and destinations in game units.
+  const k = scale || 1;
+  const w = im.width / PX * k, h = im.height / PX * k;
+  const left = Math.round(x - w / 2), top = Math.round(y - h);
+  const legs = Math.max(4, Math.round(h * 0.38)); // bottom part that shuffles
+  const bob = frame ? 1 : 0, shift = frame === 1 ? 1 : frame === 2 ? -1 : 0;
+  ctx.save();
+  if (flip) { ctx.translate(left + w, 0); ctx.scale(-1, 1); ctx.translate(-left, 0); }
+  ctx.drawImage(im, 0, 0, im.width, (h - legs) / k * PX, left, top - bob, w, h - legs);
+  ctx.drawImage(im, 0, (h - legs) / k * PX, im.width, legs / k * PX, left + shift, top - bob + h - legs, w, legs);
+  if (frame) { ctx.drawImage(im, 0, (h - 2) / k * PX, im.width, 2 / k * PX, left, top + h - 2 - bob, w, 2 + bob); }
+  ctx.restore();
+}
+function drawPlaceholder(sc) {
+  const [sky, ground, mid] = sc.placeholder;
+  ctx.fillStyle = EGA[sky]; ctx.fillRect(0, 0, 320, 200);
+  ctx.fillStyle = EGA[ground]; ctx.fillRect(0, sc.walk.y0 - 6, 320, 200);
+  ctx.fillStyle = EGA[mid]; ctx.fillRect(0, sc.walk.y0 - 30, 320, 26);
+  text('missing ' + sc.bg, 8, 24, 15);
+}
+// ---------------------------------------------------------------- FONT
+// A real 1-bit bitmap font, 6x10, built by scenes/font.py from Liberation
+// Mono Bold and pasted in here as base64. The game used to draw its text
+// with the browser's `monospace`, which the canvas then scaled 3x: smooth,
+// anti-aliased and the one thing on screen that did not look like 1988.
+// Every glyph here is a grid of bits drawn as solid pixels, so the letters
+// are as crunchy as the backgrounds.
+//
+// 6 wide keeps roughly the line lengths the boxes were tuned for and 10
+// tall is exactly the line spacing the message box already used. Codes 32
+// to 126; anything else draws as a space.
+const FW = 6, FH = 10, FFIRST = 32;
+const FONT = (() => { const b = atob('AAAAAAAAAAAAAAAYCAgIABgYAAA0NDQAAAAAAAAAABIUPgQ+ICgAAAg8LjgcDi48CAAAMhQcPh0lJgAAABw0GDouLj8AAAgICAAAAAAAAAAMCBgYEBAYGAgMGBgIDAwMDAgYGAg8HBwUAAAAAAAAAAgIPhgIAAAAAAAAAAAAGBAwAAAAAAAcAAAAAAAAAAAAAAAYGAAAAgQMCBgQMCAAAAAcNiYuJjYcAAAAGDgICAgMPgAAABw2BgwYMD4AAAA8NgYcBjY8AAAADBwUJD4EBAAAAD4wPDYGNjwAAAAcNiA8NjYcAAAAPgYMCBgYEAAAADw2NjwmJjwAAAA8NjY+BjY8AAAAABgYAAAYGAAAAAAICAAAGBgQAAAABjwwPAYAAAAAAAA+AD4AAAAAAAAgPgY+IAAAAAA8NgYYABgYAAAcIj4UJCYeACAcABgcPDQ+JiIAAAA8NiY8NjY+AAAAHDYgICA2HAAAADwmJiYmNjwAAAA+MDA+IDA+AAAAPjAwPjAwMAAAABw2IC4mNhwAAAAmJjY+JiYmAAAAPhgYGBgYPgAAAB4GBgYGPDwAAAAmLDw4PCYmAAAAMDAwMDAwPgAAADY2Pj4qIiIAAAA2Nj4+Li4mAAAAHDYmIiY2HAAAADw2JjY8ICAAAAAcNiYiJjYcDA4APDYmPDwmJgAAADwmMB4GJjwAAAA+GBgYGBgYAAAAJiYmJiY2HAAAACImNjQcHBgAAAAjIio+PjY2AAAAJjQcGBw2IgAAACImNBwYGBgAAAA+BgwYMDA+AAAcGBgYGBgYGBgcIDAQGAgMBAIAADwMDAwMDAwMDDwAGBw0JiIAAAAAAAAAAAAAAAAAPwgAAAAAAAAAAAAAADwEPiYuPgAAICA8NiYmNjwAAAAAHDYgIDYcAAAGBj42JiY2PgAAAAAcJj4gNhwAAB4YPhgYGBgYAAAAAB42JiY2PgY8ICA8NiYmJiYAAAgAOAgICAg+AAAMADwMDAwMDAw4MDA2PDg8NDYAADgICAgICAgOAAAAAD4qKioqKgAAAAAsNiYmJiYAAAAAHDYmJjYcAAAAADw2JiY2PCAgAAA+NiYmNj4GBgAAPjgwMDAwAAAAADwgOA4GPAAAEBA8EBAQEB4AAAAAJiYmJjY+AAAAACImNjQcGAAAAAADKjo+NjYAAAAAJjwYHDQmAAAAACImNhQcGBgwAAA+DAgYMD4AAA4YGBgwGBgYGA4ICAgICAgICAgIOAgIDAYMCAgIOAAAADgOAAAAAAA='); const a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; })();
+function tw(s, scale) { return s.length * FW * (scale || 1); }
+function text(s, x, y, col = 0, scale) {
+  const k = scale || 1;
+  ctx.fillStyle = EGA[col];
+  x = Math.round(x); y = Math.round(y);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i) - FFIRST;
+    if (c < 0 || c > 94) continue;
+    const base = c * FH, gx = x + i * FW * k;
+    for (let row = 0; row < FH; row++) {
+      const bits = FONT[base + row];
+      if (!bits) continue;
+      // one fillRect per run of set bits, rather than one per pixel
+      let run = 0;
+      for (let col2 = 0; col2 <= FW; col2++) {
+        const on = col2 < FW && (bits & (1 << (FW - 1 - col2)));
+        if (on) { run++; continue; }
+        if (run) { ctx.fillRect(gx + (col2 - run) * k, y + row * k, run * k, k); run = 0; }
+      }
+    }
+  }
+}
+function centreText(s, y, col, scale) { text(s, (320 - tw(s, scale)) / 2, y, col, scale); }
+// Centred, at a size of its own, for the title card. The canvas is scaled
+// by PX, so 16 here is 48 real pixels.
+
+// The title card. Not a picture of a place: a plain night ground with the
+// lettering on it, and `assets/bg/title.png` over the top when it exists -
+// a cut-out of autumn leaves round the edges, lifted off its green screen
+// the way the sprites are. A full scene here was too much. It fought the
+// lettering, and the stand-in for it was the lit school, which is the last
+// image of the game: a title card that opens on its own ending.
+//
+// The words are drawn rather than baked into the art, because the player
+// can rename the hero from Options and a renamed hero should see his own
+// title.
+let titleUp = false;
+function drawTitle() {
+  const g = ctx.createLinearGradient(0, 0, 0, 200);
+  g.addColorStop(0, '#0a0612'); g.addColorStop(0.6, '#1a1030'); g.addColorStop(1, '#30193c');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 320, 200);
+  if (bgImgs.title) ctx.drawImage(bgImgs.title, 0, 0, 320, 200);
+  // The rules bracket the lettering, so they move when it does: the cell
+  // is 10 tall and the lower rule was at 141 with a line of text running
+  // from 132 to 142, straight through it.
+  ctx.fillStyle = EGA[12]; ctx.fillRect(46, 58, 228, 1); ctx.fillRect(46, 147, 228, 1);
+  centreText(renameText("PIP'S QUEST").toUpperCase(), 68, 15, 3);
+  centreText('A Royal City Wander', 103, 11, 1);
+  // one sentence over two lines: 55 characters will not fit on a screen
+  // that holds 53 at this cell width
+  centreText('A little Halloween adventure for a cool kid', 121, 7, 1);
+  centreText('and his dad.', 133, 7, 1);
+  if (Math.floor(tick / 12) % 2) centreText('Press Enter to begin', 166, 15, 1);
+}
+function wrap(s, maxChars) { const words = s.split(' '), lines = []; let line = ''; for (const w of words) { if ((line + ' ' + w).trim().length > maxChars) { lines.push(line.trim()); line = w; } else line += ' ' + w; } if (line.trim()) lines.push(line.trim()); return lines; }
+
+function render() {
+  const sc = cur();
+  if (titleUp) return drawTitle();
+  if (finaleState) return drawFinale();
+  // background
+  const bgKey = (S.screen === 'school' && S.flags.lit && bgImgs.school_lit) ? 'school_lit' : S.screen;
+  if (bgImgs[bgKey]) ctx.drawImage(bgImgs[bgKey], 0, 0, 320, 200); else drawPlaceholder(sc);
+  // scene sprites (drawn in y order with actors)
+  const draws = [];
+  const H = sc.hotspots;
+  if (S.screen === 'street') {
+    if (!has('candle') && !S.flags.pumpkinLit) draws.push({ y: H.candle.sy, f: () => drawSprite(SPR.candle, 0, H.candle.sx, H.candle.sy) });
+    draws.push({ y: H.pumpkin.sy, f: () => drawSprite(S.flags.pumpkinLit ? SPR.pumpkin_lit : SPR.pumpkin_dark, 0, H.pumpkin.sx, H.pumpkin.sy) });
+    // Mrs. Patel comes out the moment her pumpkin is lit, not after you
+    // knock. Knocking was the next step and nothing on screen said so, so a
+    // player stood in a lit street wondering what to do. A neighbour
+    // appearing at her door is the signpost. Guarded on the image rather
+    // than given a hand-pixeled fallback: there is no SPR.patel, and an
+    // absent neighbour is better than a crash.
+    if (S.flags.pumpkinLit && IMGSPR.patel) draws.push({ y: 151, f: () => drawImgSprite(IMGSPR.patel, 0, 240, 153, false, sc.scale || 1) });
+    // The window cat and the mitten are finds rather than puzzle pieces, so
+    // both are drawn straight from the image with no hand-pixeled fallback.
+    if (IMGSPR.window_cat) draws.push({ y: 95, f: () => drawImgSprite(IMGSPR.window_cat, 0, H.wcat.sx, H.wcat.sy, false, 1) });
+    if (S.flags.mittenSeen && !has('mitten') && !S.flags.mittenBack && IMGSPR.mitten)
+      draws.push({ y: H.mitten.sy, f: () => drawImgSprite(IMGSPR.mitten, 0, H.mitten.sx, H.mitten.sy, false, sc.scale || 1) });
+    if (S.placed.A) draws.push({ y: 176, f: () => drawSprite(SPR.sign, 0, 26, 170) });
+    if (S.placed.B) draws.push({ y: 164, f: () => drawSprite(SPR.sign, 0, 250, 162) });
+  }
+  if (S.screen === 'market') {
+    // Guarded on the image, like Mrs. Patel: there is no hand-pixeled
+    // SPR.scarecrow to fall back to, and drawSprite would read .frames off
+    // undefined and take the whole render down with it.
+    if (IMGSPR.scarecrow) draws.push({ y: H.scarecrow.sy, f: () => drawImgSprite(IMGSPR.scarecrow, 0, H.scarecrow.sx, H.scarecrow.sy, false, sc.scale || 1) });
+    if (!S.flags.squirrelGone && IMGSPR.squirrel)
+      draws.push({ y: H.squirrel.sy, f: () => drawImgSprite(IMGSPR.squirrel, 0, H.squirrel.sx, H.squirrel.sy, false, 1) });
+    if (S.placed.D) draws.push({ y: 176, f: () => drawSprite(SPR.sign, 0, 196, 176) });
+  }
+  if (S.screen === 'bean') {
+    const sp = H.spider;
+    if (!has('spider')) draws.push({ y: 300, f: () => drawSprite(SPR.spider, 0, S.flags.spiderHi ? sp.sx + 4 : sp.sx, S.flags.spiderHi ? sp.sy - 10 : sp.sy) });
+    draws.push({ y: H.gus.sy, f: () => drawSprite(SPR.gus, 0, H.gus.sx, H.gus.sy, false, sc.scale || 1) });
+    // No glasses drawn on Gus: his own render already wears a pair, up on
+    // his head, so the overlay was a second pair on top of the first.
+    if (catPlay) draws.push({ y: catPlay.y, f: () => drawSprite(SPR.cat, catPlay.step % 2 ? 1 : 0, catPlay.x, catPlay.y, catPlay.facing < 0) });
+    else if (S.flags.catMoved) draws.push({ y: H.cat.sy, f: () => drawSprite(SPR.cat, 0, H.cat.sx + 8, H.cat.sy, true) });
+    else draws.push({ y: H.cat.sy, f: () => drawSprite(SPR.cat, 0, H.cat.sx, H.cat.sy) });
+    if (S.flags.catMoved && !has('glasses') && !S.flags.gusGlasses) draws.push({ y: H.glasses.sy, f: () => drawSprite(SPR.glasses, 0, H.glasses.sx - 8, H.glasses.sy) });
+    if (!S.flags.totGone && IMGSPR.trickortreater)
+      draws.push({ y: H.tot.sy, f: () => drawImgSprite(IMGSPR.trickortreater, 0, H.tot.sx, H.tot.sy, true, sc.scale || 1) });
+    if (S.placed.C) draws.push({ y: 147, f: () => drawSprite(SPR.sign, 0, 52, 152) });
+  }
+  if (S.screen === 'school') {
+    // Only fake the glow when there is no painted lit school to show. With
+    // one loaded this drew a yellow rectangle in the sky beside the real
+    // lantern, because the background had already changed underneath it.
+    if (S.flags.lit && !bgImgs.school_lit) { ctx.fillStyle = EGA[14]; const L = H.lantern; ctx.fillRect(L.x + 4, L.y + 4, L.w - 8, L.h - 8); ctx.fillStyle = EGA[12]; ctx.fillRect(L.x + 2, L.y + 2, L.w - 4, 2); }
+  }
+  // actors
+  const K = sc.scale || 1;
+  const jf = S.walking ? (Math.floor(tick / 6) % 2 ? 1 : 2) : 0;
+  draws.push({ y: S.y, f: () => drawSprite(SPR.hero, jf, S.x, S.y, S.facing < 0, K) });
+  const dmoving = Math.abs((S.x - 22 * S.facing) - dadX) > 2;
+  const df = dmoving ? (Math.floor(dadStep / 6) % 2 ? 1 : 2) : 0;
+  draws.push({ y: dadY, f: () => drawSprite(SPR.dad, df, dadX, dadY, dadFacing < 0, K) });
+  draws.sort((a, b) => a.y - b.y).forEach(d => d.f());
+
+  // status bar
+  ctx.fillStyle = EGA[15]; ctx.fillRect(0, 0, 320, 10);
+  text(`Score: ${S.score} of ${MAX_SCORE}`, 4, 1, 0);
+  text(renameText("Pip's Quest"), 124, 1, 0);
+  if (flash && flash.t > 0) { text(flash.txt, 92, 1, 4); flash.t--; }
+
+  if (debug) { ctx.fillStyle = 'rgba(0,255,0,.18)'; ctx.fillRect(0, sc.walk.y0, 320, sc.walk.y1 - sc.walk.y0); ctx.strokeStyle = '#f0f'; ctx.lineWidth = 1; for (const k in H) { const h = H[k]; ctx.strokeRect(h.x + .5, h.y + .5, h.w, h.h); text(k, h.x + 1, h.y + 1, 13); } }
+
+  if (bucketOpen) drawBucket();
+  if (panel) drawPanel();
+  if (msgOpen) drawMsg(msgOpen);
+}
+function box(x, y, w, h) { ctx.fillStyle = EGA[15]; ctx.fillRect(x, y, w, h); ctx.fillStyle = EGA[0]; ctx.fillRect(x, y, w, 1); ctx.fillRect(x, y + h - 1, w, 1); ctx.fillRect(x, y, 1, h); ctx.fillRect(x + w - 1, y, 1, h); ctx.fillRect(x + 2, y + 2, w - 4, 1); ctx.fillRect(x + 2, y + h - 3, w - 4, 1); ctx.fillRect(x + 2, y + 2, 1, h - 4); ctx.fillRect(x + w - 3, y + 2, 1, h - 4); }
+function drawMsg(m) {
+  // Wrap to what the box actually holds, measured, rather than to a number
+  // typed next to it. It was 34 characters in a box with room for 58, so
+  // every line of narration stopped two thirds of the way across and the
+  // box was mostly empty. PAD is the text inset on each side and ARROW
+  // reserves the corner the blinking more-text marker sits in.
+  const w = 296, PAD = 8, ARROW = 16, x = 12;
+  const cols = Math.max(20, Math.floor((w - PAD * 2 - ARROW) / FW));
+  const lines = wrap(m, cols); const h = lines.length * 11 + 16;
+  const y = Math.max(14, 100 - h / 2);
+  box(x, y, w, h); lines.forEach((l, i) => text(l, x + PAD, y + 8 + i * 11, 0));
+  if (Math.floor(tick / 15) % 2) text('▼', x + w - 14, y + h - 10, 8);
+}
+// ---------------------------------------------------------------- PANELS
+// Help and Options, reached from the two buttons on the bottom bar and from
+// typing HELP or OPTIONS. Drawn on the canvas rather than in HTML so they
+// look like the rest of the game, and dismissed the same way a message box
+// is: Enter, Escape or a click.
+const PANELS = {
+  help: {
+    title: 'HOW TO PLAY',
+    lines: () => [
+      'Type what you want to do, in your own',
+      'words. You do not have to get it exactly',
+      'right, and spelling can be wobbly.',
+      '',
+      '  LOOK              see where you are',
+      '  LOOK AT PUMPKIN   look at one thing',
+      '  TAKE THE CANDLE   put it in the bucket',
+      '  TALK TO GUS       say hello',
+      '  USE CANDLE ON PUMPKIN',
+      '  PLACE SIGN ON OUR LAWN',
+      '  BUCKET            what you are carrying',
+      '',
+      'Hold the LEFT and RIGHT arrow keys to',
+      'walk, and walk off the side of the screen',
+      'to go somewhere new. Enter gets you past a',
+      'box of writing.',
+      '',
+      'Stuck? Type ASK DAD. He gives a nudge, and',
+      'a bigger one if you ask again. GOAL says',
+      'what you came out for. SCORE says how you',
+      'are doing.',
+      '',
+      'Other words work too. GRAB and PICK UP',
+      'take, EXAMINE and READ look, PET and SAY',
+      'HI TO talk, PUT and LIGHT use. GIVE DAD',
+      'THE SPIDER is the same as USE SPIDER ON',
+      'DAD. USE CANDY on its own works when only',
+      'one thing here makes sense.',
+      '',
+      'Nothing can go wrong and nobody can die,',
+      'so try the silly thing. JUMP, SING, DANCE,',
+      'SPIN, SHOUT, BURP, HUG DAD, SMELL, LISTEN,',
+      'HIDE, FLY, WAVE. Aim them, too: SHOUT AT',
+      'THE SQUIRREL does what SHOUT does not.',
+      '',
+      'Try the wrong thing on the wrong thing. A',
+      'lot of those have an answer written for',
+      'them. And nine secrets are hidden in here',
+      'that nobody tells you about.',
+      '',
+      'SAVE and RESTORE work. So does RESTART.',
+    ],
+  },
+  opts: {
+    title: 'OPTIONS',
+    lines: () => [
+      'You can rename anybody. Type the command',
+      'on the line at the bottom, then Enter.',
+      '',
+      nrow('NAME ME <new name>', nm('hero')),
+      nrow('NAME DAD <new name>', nm('dad')),
+      nrow('NAME CAT <new name>', nm('cat')),
+      '',
+      'So NAME CAT Mittens, and she is Mittens',
+      'from then on, everywhere. NAMES on its own',
+      'puts all three back to how they started.',
+      '',
+      'The CRT button at the top right of the',
+      'page turns the old monitor look on and off.',
+      '',
+      'The game saves itself as you go, on this',
+      'computer only. Type RESTART to start again',
+      'from the top.',
+    ],
+  },
+};
+function nrow(cmd, cur) { return '  ' + cmd.padEnd(24) + 'now: ' + cur; }
+function drawPanel() {
+  const P = PANELS[panel.k]; if (!P) return;
+  const pages = panelPages(panel.k), page = pages[panel.pg] || [];
+  box(8, 14, 304, 176);
+  const head = pages.length > 1 ? `${P.title}  (${panel.pg + 1} of ${pages.length})` : P.title;
+  text(head, 14, 20, 4);
+  page.forEach((l, i) => text(l, 14, 36 + i * 10, l.startsWith('  ') ? 1 : 0));
+  text(panel.pg + 1 < pages.length ? 'Enter for more' : 'Enter to close', 14, 176, 8);
+}
+function drawBucket() {
+  // ICON_X is the centre of the icon column and LABEL_X where the text
+  // starts. The gap has to clear the widest sprite: the glasses are 32 game
+  // units across and ran straight into their own label at the old 50/66.
+  const ICON_X = 46, LABEL_X = 74;
+  box(30, 30, 260, 140); text(TXT.inventoryTitle, 40, 38, 0);
+  const items = S.inv.filter(i => i !== 'bucket'); let y = 52;
+  if (!items.length) { text(TXT.inventoryEmpty, 40, y, 8); y += 14; }
+  for (const it of items) { const spr = ITEMS[it].spr; if (spr) drawSprite(SPR[spr], 0, ICON_X, y + 10); text(ITEMS[it].name, LABEL_X, y + 1, 0); y += 16; }
+  if (S.signs > 0) { drawSprite(SPR.sign, 0, ICON_X, y + 12); text(TXT.signsLeft(S.signs), LABEL_X, y + 1, 0); y += 16; }
+  drawSprite(SPR.dadicon, 0, ICON_X, y + 10); text('Dad (type USE DAD ON STAIRS)', LABEL_X, y + 1, 0); y += 16;
+  text('LOOK AT any of these. Enter closes it.', 40, 152, 8);
+}
+
+// Looking at something you are carrying is its own small scene. Every one
+// of these ends on a nudge rather than an instruction: the candle wants to
+// be inside something, the flame belongs at the top of something. A six
+// year old going through the bucket when he is stuck should come out with
+// an idea, not with the answer.
+const ITEMS = {
+  bucket:  { name: 'trick-or-treat bucket', spr: 'bucket', look: () => {
+    const n = S.inv.length - 1 + (S.got.candy ? 0 : 0);
+    return n > 0
+      ? `Your bucket. Orange, pumpkin face, a dent in the side from last year. There are ${n === 1 ? 'one thing' : n + ' things'} in it and room for a great deal more.`
+      : 'Your bucket. Orange, pumpkin face, a dent in the side from last year. Empty, which is a problem you intend to solve.';
+  } },
+  candle:  { name: 'candle', spr: 'candle', look: () =>
+    'A stubby candle in a little holder, still lit, shielded by your hand. It is a candle with opinions: it would like to be inside something round and orange with a face on it.' },
+  candy:   { name: 'candy (two)', spr: 'candy', look: () =>
+    'Two candies in purple wrappers. They crinkle when you walk. Dad says after. You are keeping an open mind about after, and about whether anybody else out here might want one.' },
+  glasses: { name: "Gus's glasses", spr: 'glasses', look: () =>
+    'A pair of round glasses, warm from being sat on. Everything through them is enormous and swimmy, which is how you know they are somebody else\'s, and that somebody is very much not having a good night without them.' },
+  jar:     { name: 'jar with the flame', spr: 'jar', look: () =>
+    'A jam jar with a little flame standing up inside it, perfectly calm, as if it were always meant to live here. It is borrowed. It belongs somewhere high up, and it knows it.' },
+  spider:  { name: 'a very small spider', spr: 'spider', look: () =>
+    'In the bucket, holding the rim with two legs and waving with another one. Travelling well. It would probably say hello to anybody you introduced it to, including somebody who would rather it did not.' },
+  mitten:  { name: 'a small red mitten', spr: 'mitten', look: () =>
+    'A small red mitten with a stripe round the cuff. Too small for you and much too small for Dad, which leaves one obvious category of person.' },
+};
+
+// ---------------------------------------------------------------- FINALE
+function startFinale() {
+  finaleState = { t: 0, stage: 0 };
+  save();
+}
+function drawFinale() {
+  const f = finaleState; f.t++;
+  const litSchool = () => {
+    // With the painted lit school there is nothing to fake: it carries its
+    // own glow. The rectangles below are the fallback for a missing file -
+    // they were the whole of the climax until the campaign painted it.
+    if (bgImgs.school_lit) {
+      ctx.drawImage(bgImgs.school_lit, 0, 0, 320, 200);
+    } else {
+      if (bgImgs.school) ctx.drawImage(bgImgs.school, 0, 0, 320, 200); else drawPlaceholder(SCREENS.school);
+      const L = SCREENS.school.hotspots.lantern;
+      const pulse = Math.floor(f.t / 8) % 2; ctx.fillStyle = EGA[pulse ? 14 : 12]; ctx.fillRect(L.x + 2, L.y + 2, L.w - 4, L.h - 4);
+      ctx.fillStyle = EGA[14]; ctx.fillRect(L.x + 5, L.y + 6, 3, 3); ctx.fillRect(L.x + L.w - 8, L.y + 6, 3, 3); ctx.fillRect(L.x + 6, L.y + L.h - 8, L.w - 12, 2);
+    }
+    // little lit pumpkins appearing along the bottom of the plaza, one by one
+    for (let i = 0; i < Math.min(8, Math.floor(f.t / 10)); i++) drawSprite(SPR.pumpkin_lit, 0, 24 + i * 40, 198);
+    drawSprite(SPR.hero, 0, 160, 190, false); drawSprite(SPR.dad, 0, 138, 192, false);
+  };
+  if (f.stage === 0) { litSchool(); ctx.fillStyle = EGA[15]; ctx.fillRect(0, 0, 320, 10); text(`Score: ${S.score} of ${MAX_SCORE}`, 4, 1, 0); if (f.t > 90) { f.stage = 1; f.t = 0; say(TXT.finale); } return; }
+  if (f.stage === 1) { litSchool(); if (msgOpen) drawMsg(msgOpen); else if (!msgQueue.length) { f.stage = 2; f.t = 0; } return; }
+  // credits
+  ctx.fillStyle = EGA[0]; ctx.fillRect(0, 0, 320, 200);
+  const lines = TXT.credits(S.score, Object.keys(S.placed).length);
+  const yOff = 200 - f.t * 0.5;
+  lines.forEach((l, i) => { const y = yOff + i * 12; if (y > -10 && y < 210) centreText(l, y, i < 2 ? 14 : 15); });
+  if (yOff + lines.length * 12 < 100) f.t -= 0.5; // hold at end
+}
+
+// ---------------------------------------------------------------- PARSER
+// Say yes to as many words as possible. A six year old types what he
+// means, not what a 1988 parser wanted, and every word in here that is not
+// recognised is a turn where nothing happened. These are matched longest
+// first within each verb, so 'look inside' beats 'look'.
+const VERBS = {
+  look: ['look at', 'look inside', 'look in', 'look under', 'look behind', 'look through', 'look', 'examine', 'inspect', 'inspect the', 'x', 'l', 'see', 'check', 'read', 'watch', 'study', 'peek at', 'peek in', 'peek', 'what is', "what's", 'describe'],
+  take: ['take', 'get', 'pick up', 'pickup', 'pick', 'grab', 'collect', 'carry', 'keep', 'pocket', 'hold', 'steal', 'borrow', 'bring'],
+  use: ['use', 'put', 'give', 'light', 'place', 'plant', 'hand', 'offer', 'feed', 'throw', 'point', 'stick', 'tie', 'pour', 'rub', 'try'],
+  touch: ['touch', 'poke', 'prod', 'feel', 'tap', 'press', 'push on', 'nudge'],
+  talk: ['talk to', 'talk', 'speak to', 'speak', 'say hi to', 'say hello to', 'say hi', 'say hello', 'hello', 'hiya', 'hi', 'chat with', 'chat to', 'chat', 'greet', 'meet', 'pet', 'stroke', 'pat', 'cuddle', 'scratch', 'tickle', 'knock on', 'knock', 'ask'],
+  sign: ['place sign', 'put sign', 'put up sign', 'plant sign', 'sign here', 'put a sign', 'place a sign'],
+  // 'help' is not here any more: it opens the Help panel, and ASK DAD is
+  // the hint. A player who types HELP wants to know how to play.
+  dad: ['ask dad', 'dad', 'hint', 'what now', 'what do i do'],
+  inv: ['inventory', 'i', 'inv', 'bag', 'bucket', 'what do i have'],
+  climb: ['climb', 'climb up', 'go up', 'walk up', 'run up', 'up'],
+  open: ['open', 'unlock', 'push open', 'push', 'pull'],
+  drop: ['drop', 'put down', 'leave', 'throw away', 'get rid of'],
+  save: ['save'], restore: ['restore', 'load'], restart: ['restart', 'start over'],
+  eat: ['eat', 'unwrap'],
+  // Not a general verb: the leaves are the only thing on any screen worth
+  // going through with both feet, and every word for doing that lands here.
+  kick: ['kick', 'search', 'jump in', 'jump into', 'rummage in', 'rummage', 'dig in', 'dig through', 'go through', 'wade through', 'stomp'],
+};
+const FILLER = /\b(the|a|an|to|at|please|up|some|my|that|this)\b/g;
+// The four screens in the order they sit along the street, and the words a
+// player might call each one, so GO TO THE MARKET walks the right way.
+const ORDER = ['street', 'bean', 'market', 'school'];
+const PLACES = {
+  street: ['street', 'our street', 'home', 'our house', 'house', 'road'],
+  bean: ['bean', 'coffee shop', 'coffee', 'cafe', 'shop', 'gus'],
+  market: ['market', 'farmers market', 'farmer market', 'stalls', 'scarecrow'],
+  school: ['school', 'big school', 'clock tower', 'tower', 'lantern'],
+};
+// LOOK with one of these after it is still just LOOK. "look around" is the
+// most natural way to say it and it was landing on the shrug, which is the
+// worst possible first impression of a parser.
+// Things that are alive, for the verbs where that is the difference: you
+// pat a cat and you examine a hay bale.
+const ALIVE = ['cat', 'dad', 'gus', 'spider', 'squirrel', 'tot', 'scarecrow', 'neighbour', 'wcat'];
+const LOOKALL = /^(a?round|about|here|all a?round|everywhere|every ?where|the place|place|the room|room|scene|outside|surroundings|area|where (i am|we are)|at (everything|the scene|this place))$/;
+// Scenery that is in every picture. The first is a hotspot to redirect to
+// where the screen has a sensible one; the rest are answers.
+const SCENERY = [
+  { w: /^(ground|floor|pavement|sidewalk|path|concrete|stones?)$/, to: { street: 'street', bean: 'street', market: 'street', school: 'plaza' } },
+  { w: /^(sky|clouds?|sunset|sun|moon|stars?|night|space)$/, say: "The sky is going from orange to purple, the way it only does at the end of October. No moon yet. One aeroplane, very high up, blinking." },
+  { w: /^(trees?|branches|maples?)$/, to: { street: 'pole', market: 'pole' }, say: "Trees all round, most of the way through dropping everything they own on the ground." },
+  { w: /^(houses|the houses|neighbourhood|neighborhood|town|city|guelph)$/, say: "Your bit of Guelph, on the one night of the year when every single door is worth knocking on." },
+  { w: /^(air|wind|weather|cold|smell|sounds?|noise)$/, say: "Cold enough for your breath to show. Woodsmoke somewhere. Somebody two streets over shrieking happily about something." },
+  { w: /^(costume|my costume|outfit|cape|suit)$/, say: null, self: true },
+  { w: /^(bucket|pail|basket)$/, item: 'bucket' },
+  { w: /^(score|points|how (am i doing|many points))$/, say: null, score: true },
+];
+function scenery(noun) {
+  for (const e of SCENERY) {
+    if (!e.w.test(noun)) continue;
+    if (e.self) return doVerb('look', 'self');
+    if (e.score) return say(`${S.score} points out of ${MAX_SCORE}. ${S.score === MAX_SCORE ? 'Every single one. Look at you.' : 'There is more out there.'}`);
+    if (e.item && has(e.item)) return doVerb('look', e.item);
+    const spot = e.to && e.to[S.screen];
+    if (spot && cur().hotspots[spot]) return say(lookAt(spot));
+    if (e.say) return say(e.say);
+  }
+  return false;
+}
+// The one thing that obviously goes with a thing. So LIGHT THE PUMPKIN and
+// USE THE PUMPKIN both work when the candle is in the bucket, rather than
+// only the exact USE CANDLE ON PUMPKIN. Requiring the full phrasing makes it
+// a puzzle about wording instead of about pumpkins, which is not the puzzle.
+// Only ever fires when the player is already carrying the answer, so it
+// cannot solve anything for them early.
+const PAIRS = { pumpkin: 'candle', lantern: 'jar', stairs: 'dad', tower: 'dad', gus: 'glasses' };
+// The same idea the other way round: the one obvious thing to use each
+// item on, per screen, so USE CANDY on the market screen does what the
+// player plainly meant rather than asking "use the candy on what". Only
+// where there is exactly one sensible answer - anywhere else the player
+// still has to say.
+const USEHERE = {
+  candle:  { street: 'pumpkin' },
+  jar:     { school: 'lantern' },
+  glasses: { bean: 'gus' },
+  mitten:  { bean: 'tot' },
+  candy:   { market: 'squirrel' },
+  spider:  { street: 'dad', bean: 'dad', market: 'dad', school: 'dad' },
+  dad:     { school: 'stairs' },
+};
+// What is here, for when there is no single obvious answer. Named in the
+// order they are written, which runs roughly front to back on every screen.
+function hereList() {
+  const H = cur().hotspots;
+  const rank = id => ALIVE.includes(id) ? 0 : H[id].item ? 1 : 2;
+  const names = Object.keys(H).filter(id => live(H[id], id) && !['street', 'plaza', 'grass'].includes(id))
+    .sort((a, c) => rank(a) - rank(c))
+    // "There is spider, Gus, cat" - the names are written for a sentence
+    // that already had an article in front. A capital is a proper noun and
+    // keeps none.
+    .map(id => { const n = H[id].name; return (/^(the |a )/.test(n) || /^[A-Z]/.test(n)) ? n : 'the ' + n; }).slice(0, 4);
+  if (!names.length) return '';
+  return 'There is ' + names.slice(0, -1).join(', ') + (names.length > 1 ? ' and ' : '') + names[names.length - 1] + ' here.';
+}
+
+// Things a child types to find out whether anybody thought of it. Somebody
+// did. None of these change the world; three of them are worth points,
+// because a secret you find by being silly is the best kind.
+const FUN = {
+  jump: ["You jump. Dad jumps. Neither of you discusses it."],
+  sing: ["You sing the one about the pumpkin. There is no one about a pumpkin, so you invent it as you go.",
+         "Dad joins in on the chorus, confidently, despite there not being one."],
+  dance: ["You do the dance. Dad does the dad version of the dance, which is the same dance but slower and with more nodding."],
+  shout: ["\"AAAAAAA!\" you say. It goes up the street and comes back a bit smaller.",
+          "Dad: \"Good one. Ten out of ten. Maybe one more and then we walk on.\""],
+  run: ["You run on the spot very fast. You arrive nowhere, in excellent time."],
+  spin: ["You spin until the houses go stripy. Dad puts a hand out without looking up."],
+  wave: ["You wave at nobody in particular. Somewhere, a curtain moves and a hand waves back."],
+  smell: ["Woodsmoke, wet leaves, and somebody's dryer going. Halloween smells like this every single year."],
+  listen: ["Leaves. A car two streets over. Somebody laughing in a kitchen. Your own bucket creaking."],
+  sleep: ["Not a chance. It is Halloween."],
+  hide: ["You hide. Dad counts to three and finds you immediately, because you are holding a glowing orange bucket."],
+  fly: ["You put your arms out and bank gently round Dad. For the record, this is flying."],
+  burp: ["You burp. It echoes a bit off the houses. Dad: \"Outstanding acoustics on this street.\""],
+  think: ["You think hard. Something will come. It usually does."],
+  wait: ["You wait. The leaves carry on doing their thing."],
+};
+// Worth points, once each.
+const FUN_SCORED = {
+  hug: { key: 'hugdad', lines: ["You hug Dad round the middle, which is as far up as you get.",
+                                "Dad stops. Dad hugs you back properly, bucket and all, for longer than he needs to.",
+                                "Dad: \"Best night. Best one.\" Right, come on. Lantern."] },
+  xyzzy: { key: 'xyzzy', lines: ["Nothing happens.",
+                                 "Then, after a respectful pause: a hollow voice says \"you are not in a cave, bud\".",
+                                 "Dad looks around. Dad: \"Did you hear that?\" You did. Neither of you mentions it again."] },
+};
+
+// Dad is at the keyboard typing what Pip says out loud, so what arrives
+// is a sentence rather than a command: "can we look at the squirrel",
+// "I want to take the candle", "let's go to the market please". Peel those
+// off the front and the back until a command is left.
+const PREAMBLE = /^(i(?: would| 'd| d)? (?:want|like|wanna|would like|need|am going)(?: to)?|i(?:'| )?ll|i will|i am going to|im going to|can (?:i|we|you)|could (?:i|we|you)|may i|shall (?:i|we)|should (?:i|we)|let(?:'| )?s|lets|let me|we (?:can|should|could|will)|how about|what about|try to|try|go on and|please|now|then|and|so|ok(?:ay)?|um+|uh+|er+|hey|right|pip (?:says|wants)(?: to)?|he (?:says|wants)(?: to)?|dad|daddy)\s+/;
+const TRAILER = /\s+(please|now|ok(?:ay)?|thanks|thank you|yeah|then|too|as well|i think|i guess)$/;
+// PREAMBLE spells the default hero name, so a renamed hero would stop being
+// peeled - and "<his name> says ..." is the very thing the peel is for, Dad
+// typing out loud what the kid just said. Built fresh when the name differs.
+function heroPeel() {
+  const v = nm('hero');
+  if (!v || v === DEFNAMES.hero) return null;
+  return new RegExp('^' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
+                    " (?:says|wants)(?: to)?\\s+", 'i');
+}
+function strip(s) {
+  let out = s, n = 0;
+  const hp = heroPeel();
+  while (n++ < 6) {
+    const before = out;
+    if (hp) out = out.replace(hp, '');
+    out = out.replace(PREAMBLE, '').replace(TRAILER, '').trim();
+    if (out === before) break;
+  }
+  // "dad" on its own is the hint, so never let the peel eat the whole line
+  return out || s;
+}
+function parse(raw) {
+  let s = raw.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return;
+  // ASK DAD and the other bare commands have to survive the peel, so they
+  // are matched on the raw line first; everything after this sees the
+  // stripped one.
+  if (!/^(dad|ask dad|help|hint|i|inv|bucket|look|wait|now|then|ok|okay)$/.test(s)) s = strip(s);
+  if (!s) return;
+  // sign and dad first (multi-word)
+  if (VERBS.sign.some(v => s.startsWith(v)) || (s.includes('sign') && /(place|put|plant)/.test(s))) { const rest = s.replace(/.*sign( on| in| at)?/, '').replace(FILLER, ' ').trim(); return placeSign(findHotspot(rest)); }
+  if (/^(help|how do i play|how do you play|instructions|controls)$/.test(s)) { panel = { k: 'help', pg: 0 }; return; }
+  if (/^(options|option|settings)$/.test(s)) { panel = { k: 'opts', pg: 0 }; return; }
+  if (/^(goal|quest|mission|task|objective|why|what (are we|am i) doing|what('| i)s the (plan|point)|remind me)$/.test(s)) {
+    const f = S.flags;
+    return say(f.lit
+      ? "The Great Pumpkin Lantern is lit and Halloween is on. The rest of tonight is sweets."
+      : has('jar')
+        ? "You have the flame in a jar. It belongs in the Great Pumpkin Lantern, on top of the clock tower at the school, up the street to the right."
+        : "The Great Pumpkin Lantern on the school has not lit, and nothing starts until it does. Find out why, and find a flame. Dad has signs to put up on the way.");
+  }
+  const rn = raw.match(/^\s*(?:re)?name\s+(me|myself|pip|dad|cat|the cat)\s+(.+)$/i);
+  if (rn) {
+    S.names = S.names || {};   // a save made before Options existed has none
+    const key = /^(me|myself|pip)$/i.test(rn[1]) ? 'hero' : /dad/i.test(rn[1]) ? 'dad' : 'cat';
+    const v = cleanName(rn[2]);
+    if (!v) return say('That name has nothing in it. Try NAME CAT Mittens.');
+    S.names[key] = v; save();
+    // Deliberately no "X is called Y now": the old name is a default name,
+    // and renameText would swap it for the new one on the way to the screen,
+    // so the line came out as "Mittens is called Mittens now."
+    return say(key === 'cat' ? `Right. ${v} it is. ${v} does not appear to mind.`
+      : key === 'dad' ? `Noted. He answers to ${v} from here on.`
+      : `You are ${v} now. It suits you.`);
+  }
+  if (/^(names|reset names|names reset)$/.test(s)) { S.names = {}; save(); return say('Everybody has their own name back.'); }
+  if (VERBS.dad.includes(s) || s.startsWith('ask dad')) return askDad();
+  if (VERBS.inv.includes(s)) { bucketOpen = true; return; }
+  if (VERBS.save.includes(s)) { save(); return say('Saved. Like a good adventurer.'); }
+  if (VERBS.restore.includes(s)) { const l = load(); if (l) { S = l; onEnterQuiet(); return say('Restored.'); } return say('Nothing saved yet.'); }
+  if (VERBS.restart.includes(s)) { if (confirm('Start over from the beginning?')) { S = START(); awarded = {}; save(); beginIntro(); } return; }
+  // Typed movement, so a player who would rather type than hold a key can
+  // still get about: GO LEFT, WALK RIGHT, EAST, W.
+  const place = s.match(/^(?:go|walk|head|move|run)\s+(?:back\s+)?(?:to|towards|toward|into|in)?\s*(?:the\s+)?(.+)$/);
+  if (place) {
+    const want = Object.keys(PLACES).find(k => PLACES[k].some(a => place[1] === a || place[1] === 'the ' + a));
+    if (want) {
+      const here = ORDER.indexOf(S.screen), there = ORDER.indexOf(want);
+      if (here === there) return say('You are already here.');
+      const d = there > here ? 'right' : 'left';
+      walkTarget = { x: d === 'right' ? 316 : 4, y: S.y };
+      return say(Math.abs(there - here) > 1
+        ? `That is a way off yet. You set off ${d === 'right' ? 'up' : 'back down'} the street.`
+        : `You set off ${d === 'right' ? 'up' : 'back down'} the street.`);
+    }
+  }
+  const dir = s.match(/^(?:go|walk|head|move)?\s*(left|right|west|east|w|e)$/);
+  if (dir) {
+    const d = { west: 'left', e: 'right', east: 'right', w: 'left', left: 'left', right: 'right' }[dir[1]];
+    const ex = cur().exits;
+    if (!ex[d]) return say(`There is no way ${d} from here.`);
+    walkTarget = { x: d === 'right' ? 316 : 4, y: S.y };
+    return;
+  }
+  const FUNSYN = { yell: 'shout', scream: 'shout', shout: 'shout', sing: 'sing', song: 'sing',
+    dance: 'dance', jump: 'jump', hop: 'jump', run: 'run', spin: 'spin', twirl: 'spin',
+    wave: 'wave', smell: 'smell', sniff: 'smell', listen: 'listen', hear: 'listen',
+    sleep: 'sleep', nap: 'sleep', hide: 'hide', fly: 'fly', burp: 'burp', think: 'think',
+    wait: 'wait', z: 'wait' };
+  const bare = s.replace(/^(i |let me |lets |let's )/, '').trim();
+  // WAVE and SHOUT take an object here - "wave at the cat", "shout at the
+  // squirrel" - so they are matched on the opening word rather than on the
+  // whole line the way the other silly verbs are.
+  const waved = /^wave\b/.test(bare), yelled = /^(shout|yell|scream)\b/.test(bare);
+  if (waved && S.screen === 'street') {
+    const f = S.flags;
+    if (f.wcatWaved) return say(TXT.street.wcatAgain);
+    f.wcatWaved = true; award('wcat', 5); return say(TXT.street.wcatWave);
+  }
+  if (yelled && S.screen === 'market' && !S.flags.squirrelGone) {
+    S.flags.squirrelGone = true; return say([...FUN.shout.slice(0, 1), ...TXT.market.squirrelShout]);
+  }
+  if (waved) return say(FUN.wave);
+  if (yelled) return say(FUN.shout);
+  const fs = FUNSYN[bare];
+  if (FUN[fs]) return say(FUN[fs]);
+  if (/^(hug|cuddle|squeeze)( dad| my dad)?$/.test(bare) || bare === 'hug dad') {
+    const g = FUN_SCORED.hug; award(g.key, 5); return say(g.lines);
+  }
+  if (bare === 'xyzzy' || bare === 'plugh') {
+    const g = FUN_SCORED.xyzzy; award(g.key, 5); return say(g.lines);
+  }
+  const shw = s.match(/^(?:show|introduce|give|hand|offer|pass) (.+?) (?:to|the) (.+)$/);
+  if (shw) {
+    const ends = [shw[1], shw[2]].map(x => x.replace(FILLER, ' ').replace(/\s+/g, ' ').trim());
+    const asItem = ends.map(findItem), asSpot = ends.map(findHotspot);
+    for (const i of [0, 1]) {
+      const j = 1 - i, it = asItem[i], target = asSpot[j] || asItem[j];
+      if (it && it !== 'dad' && target && target !== it) {
+        return (target !== 'dad' && cur().hotspots[target]) ? walkToThen(target, () => useOn(it, target)) : useOn(it, target);
+      }
+    }
+  }
+  let verb = null, rest = s;
+  for (const v in VERBS) { for (const syn of VERBS[v].sort((a, b) => b.length - a.length)) { if (s === syn || s.startsWith(syn + ' ')) { verb = v; rest = s.slice(syn.length).trim(); break; } } if (verb) break; }
+  if (verb === 'use') {
+    const m = rest.match(/^(.*?) (on|with|to|in|into|onto|at|under|over|for|against|near|inside|towards|toward|around) (.*)$/);
+    if (m) {
+      const a = m[1].replace(FILLER, ' ').replace(/\s+/g, ' ').trim(), b = m[3].replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
+      let it = findItem(a) || (a.includes('dad') ? 'dad' : null);
+      let target = findHotspot(b) || findItem(b);
+      // Said backwards - LIGHT THE PUMPKIN WITH THE CANDLE, USE PUMPKIN ON
+      // CANDLE. If the thing named first is not in the bucket and the thing
+      // named second is, he meant it the other way round.
+      if (!it) {
+        const it2 = findItem(b) || (b.includes('dad') ? 'dad' : null), t2 = findHotspot(a);
+        if (it2 && t2) { it = it2; target = t2; }
+      }
+      if (!it) return (a.includes('spider') && f0().dadBrave) ? say(TXT.bean.spiderDadAgain) : say(`You don't have ${a}.`);
+      if (target && cur().hotspots[target]) return walkToThen(target, () => useOn(it, target));
+      return useOn(it, target);
+    }
+  }
+  rest = rest.replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
+  if (verb === 'look' && LOOKALL.test(rest)) rest = '';
+  // The signs are not an ITEM - they are a count - so LOOK AT THE SIGNS
+  // fell through to "that is not here" while four of them were in the
+  // bucket the player was staring at.
+  if (/^(lawn |election |dan |the )*signs?( bundle)?$/.test(rest) && (!verb || verb === 'look')) return say(signLook());
+  if (/^(me|myself|my costume|costume|my ?self)$/.test(rest) || (rest && rest === nm('hero').toLowerCase())) return doVerb(verb || 'look', 'self');
+  if (/^(dad|my dad|daddy|papa)$/.test(rest) || (rest && rest === nm('dad').toLowerCase())) return doVerb(verb || 'look', 'dad');
+  if (/^(dad )?(carry me|piggyback|pick me up|shoulders)/.test(rest) || /carry me|piggyback/.test(s)) return S.screen === 'school' ? climbStairs() : say(TXT.school.useDadElse);
+  if (!verb) { // maybe a bare noun: treat as look
+    const h = findHotspot(rest) || findItem(rest); if (h) return doVerb('look', h);
+    if (scenery(rest) !== false) return;
+    return say(pick(TXT.unknown));
+  }
+  if (verb === 'use') {
+    const pair = twoThings(rest);
+    if (pair) return cur().hotspots[pair[1]] ? walkToThen(pair[1], () => useOn(pair[0], pair[1])) : useOn(pair[0], pair[1]);
+    const h = findHotspot(rest); const it = findItem(rest);
+    if (h && !(it && (it === 'dad' || has(it)))) {
+      const want = PAIRS[h];
+      if (want && (want === 'dad' || has(want))) return walkToThen(h, () => useOn(want, h));
+      return doVerb('use', h);
+    }
+    if (it) {
+      const spot = (USEHERE[it] || {})[S.screen];
+      if (spot === 'dad') return useOn(it, 'dad');
+      if (spot && cur().hotspots[spot] && live(cur().hotspots[spot], spot)) return walkToThen(spot, () => useOn(it, spot));
+      // ITEMS has no 'dad' entry, and findItem returns 'dad' for anything
+      // with "dad" in it, so this read .name off undefined and took the
+      // whole turn down.
+      const label = it === 'dad' ? 'Dad' : ITEMS[it].name;
+      return say(`Use ${label} on what? ${hereList()}`.trim());
+    }
+    return say(pick(TXT.unknown));
+  }
+  if (verb === 'touch') {
+    const h = findHotspot(rest) || findItem(rest);
+    if (!h) return scenery(rest) !== false ? undefined : say(pick(TXT.nothingHere));
+    return doVerb(ALIVE.includes(h) ? 'talk' : 'look', h);
+  }
+  if (verb === 'kick') {
+    const h = findHotspot(rest) || (S.screen === 'street' ? 'leaves' : null);
+    if (S.screen === 'street' && (h === 'leaves' || h === 'street' || h === 'nlawn')) return walkToThen('leaves', () => say(kickLeaves()));
+    return say(h ? pick(TXT.cantUse) : pick(TXT.unknown));
+  }
+  if (verb === 'drop') {
+    const it = findItem(rest);
+    if (it === 'bucket' || !rest) return say("You are keeping the bucket. The bucket is the whole point.");
+    if (it) return say(`You hang on to ${ITEMS[it].name}. It will be useful. Most things are.`);
+    return say("You are not carrying that, so there is nothing to put down.");
+  }
+  if (verb === 'eat') return has('candy') ? say(TXT.street.eatCandy) : say("Nothing to eat. Yet.");
+  if (verb === 'climb') {
+    if (S.screen !== 'school') return say("Nothing here is for climbing, and Dad has views about the ones that look like they are.");
+    return walkToThen('stairs', () => useOn(null, 'stairs'));
+  }
+  if (verb === 'open') return doVerb('use', findHotspot(rest) || (S.screen === 'bean' ? 'door' : S.screen === 'school' ? 'bigdoor' : null));
+  if (verb === 'talk' && (rest === 'dad' || rest === 'to dad')) return askDad();
+  const target = findHotspot(rest) || findItem(rest);
+  if (!target && !rest && verb === 'talk' && S.screen === 'street') return doVerb('talk', 'neighbour');
+  if (!target && rest && scenery(rest) !== false) return;
+  if (!target) {
+    if (!rest) {
+      if (verb !== 'look') return say(`${verb.charAt(0).toUpperCase() + verb.slice(1)} what?`);
+      const sur = SURVEY[S.screen], fresh = notLookedAt(), ways = exitsHere();
+      const scene = sur ? sur(S.flags) : lookAround();
+      return say([...(Array.isArray(scene) ? scene : [scene]), fresh, ways].filter(Boolean));
+    }
+    return say(pick(TXT.nothingHere));
+  }
+  return doVerb(verb, target);
+}
+function f0() { return S.flags; }
+// How far two words are apart, capped so a long word does not cost a long
+// loop. Used only as the last resort below.
+function dist(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const prev = []; for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    let last = prev[0]; prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const t = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, last + (a[i - 1] === b[j - 1] ? 0 : 1));
+      last = t;
+    }
+  }
+  return prev[b.length];
+}
+// A near miss counts. The player is six: scarcrow, pumkin, squirel and
+// lanturn are all things he will type, and a parser that says "nothing like
+// that here" to a thing that is plainly there is the fastest way to make
+// him stop. One letter out for a short word, two for a long one.
+function near(noun, n) {
+  const slack = n.length >= 7 ? 2 : n.length >= 4 ? 1 : 0;
+  if (!slack) return false;
+  if (dist(noun, n) <= slack) return true;
+  // or one word of the phrase he typed is a near miss for this name
+  return noun.split(' ').some(w => w.length >= 4 && dist(w, n) <= slack);
+}
+function findHotspot(noun) {
+  if (!noun) return null; noun = noun.replace(/\[cat\]/g, FILL.cat.toLowerCase());
+  const H = cur().hotspots;
+  const namesOf = id => { const h = H[id]; return [id, h.name.toLowerCase().replace(/^the /, ''), nm('cat').toLowerCase() === noun && id === 'cat' ? noun : null, ...(h.syn || []).map(x => x.replace('[cat]', nm('cat').toLowerCase()))].filter(Boolean); };
+  for (const id in H) if (namesOf(id).some(n => noun === n || noun === 'the ' + n)) return id;
+  for (const id in H) if (namesOf(id).some(n => noun.endsWith(' ' + n) || n.endsWith(' ' + noun))) return id;
+  for (const id in H) if (namesOf(id).some(n => (n.length >= 4 && noun.includes(n)) || (noun.length >= 4 && n.includes(noun)))) return id;
+  for (const id in H) if (namesOf(id).some(n => near(noun, n))) return id;
+  return null;
+}
+function twoThings(rest) {
+  const w = rest.split(' ').filter(Boolean);
+  for (let i = 1; i < w.length; i++) {
+    const L = w.slice(0, i).join(' '), R = w.slice(i).join(' ');
+    for (const [a, b] of [[L, R], [R, L]]) {
+      const it = findItem(a) || (a.includes('dad') ? 'dad' : null);
+      if (!it) continue;
+      const target = findHotspot(b) || (b.includes('dad') ? 'dad' : null);
+      if (target && target !== it) return [it, target];
+    }
+  }
+  return null;
+}
+function findItem(noun) {
+  if (!noun) return null;
+  for (const id in ITEMS) { if (!has(id)) continue; const names = [id, ITEMS[id].name.toLowerCase()]; if (names.some(n => noun === n || noun.includes(n) || n.includes(noun))) return id; }
+  for (const id in ITEMS) { if (!has(id)) continue; if ([id, ITEMS[id].name.toLowerCase()].some(n => near(noun, n))) return id; }
+  if (noun.includes('dad')) return 'dad';
+  return null;
+}
+function lookAround() { return enterText(); }
+
+// Bare LOOK names everything on the screen. This is the typed answer to "how
+// do I know what I can touch": there is no hover and no button to press, so
+// the game has to be willing to say. It reads the same hotspot table the
+// parser does, and honours the same rules - something not yet revealed, or
+// already in the bucket, is not listed, so LOOK cannot give away the glasses
+// hiding under the cat.
+function thingsHere() {
+  const H = cur().hotspots, skip = { street: 1, plaza: 1 }, names = [];
+  for (const id in H) if (!skip[id] && live(H[id], id)) names.push(H[id].name);
+  if (!names.length) return null;
+  const last = names.pop();
+  return 'You can see ' + (names.length ? names.join(', ') + ' and ' + last : last) + '.';
+}
+
+// Where you can walk from here. Walking off the edge has always changed
+// screen, the way it does in the old games, but nothing ever said so - the
+// campaign had not found it. LOOK says it now, and GO LEFT works as well as
+// holding the arrow.
+const WAY = { left: 'left', right: 'right' };
+// Which of them you have not examined yet. The campaign's note was that it
+// is not obvious which hotspots are worth trying - in a typed game the prose
+// has to carry that, so LOOK keeps score of what you have actually looked at
+// and points at the rest. It never says which are useful, only which are new.
+function notLookedAt() {
+  const H = cur().hotspots, skip = { street: 1, plaza: 1 }, seen = S.flags.looked || {};
+  const out = [], all = [];
+  for (const id in H) if (!skip[id] && live(H[id], id)) {
+    all.push(id);
+    if (!seen[S.screen + ':' + id]) out.push(H[id].name);
+  }
+  // Nothing examined yet means this line would just repeat the one above it.
+  if (out.length === all.length) return null;
+  if (!out.length) return 'You have had a proper look at everything here.';
+  const last = out.pop();
+  return 'You have not looked at ' + (out.length ? out.join(', ') + ' or ' + last : last) + ' yet.';
+}
+
+function exitsHere() {
+  const ex = cur().exits, out = [];
+  if (ex.left) out.push('left');
+  if (ex.right) out.push('right');
+  if (!out.length) return null;
+  return 'You can walk ' + out.join(' or ') + ' from here. Hold the arrow key, or type GO ' +
+         out[0].toUpperCase() + '.';
+}
+
+// ---------------------------------------------------------------- ACTIONS
+function walkToThen(id, fn) {
+  const h = hs(id); if (!h) return fn();
+  const tx = Math.max(10, Math.min(310, h.sx != null ? h.sx + 12 : h.x + h.w / 2)); const [cx, cy] = clampWalk(tx, h.sy != null ? h.sy + 4 : cur().walk.y0 + 10);
+  if (Math.abs(S.x - cx) < 20) return fn();
+  walkTarget = { x: cx, y: cy, onArrive: fn };
+}
+function doVerb(verb, id) {
+  if (!id) return say(pick(TXT.unknown));
+  // Dad and yourself are not hotspots on any screen, so LOOK AT DAD used to
+  // fall all the way through to the shrug. They are the two things a player
+  // looks at first.
+  if (id === 'dad') {
+    if (verb === 'talk') return askDad();
+    if (verb === 'take') return say("You take Dad's hand. He holds on, and does not make anything of it.");
+    if (verb === 'use') return say("Use Dad on what? He is good for reaching things and for lifting.");
+    return say(S.screen === 'bean' && !S.flags.spiderHi
+      ? "Dad, standing a sensible distance from that door, hands in his pockets, being extremely normal about a spider."
+      : S.flags.dadBrave && S.screen === 'bean'
+        ? "Dad, a changed man, standing nearly all the way up to the door."
+        : "Dad. Big coat, no costume, which he says is a costume of a dad. He is carrying nothing, because you are carrying the bucket, and that was the deal.");
+  }
+  if (id === 'self') {
+    if (verb === 'take') return say("You pick yourself up. Nothing happens. You put yourself back down.");
+    if (verb === 'talk') return say("You tell yourself you are doing a great job. You are right.");
+    return say(`You are in your ${FILL.costume}, and it is, frankly, superb. Bucket in one hand. Hood up. Ready.`);
+  }
+  if (ITEMS[id] && has(id)) { // inventory item
+    if (verb === 'look') { const l = ITEMS[id].look; return say(typeof l === 'function' ? l() : l); }
+    if (verb === 'use') return say(`Use ${ITEMS[id].name} on what?`);
+    if (verb === 'take') return say('Already got it, kiddo.');
+    return say(pick(TXT.cantTalk));
+  }
+  const sc = S.screen;
+  if (verb === 'look') return say(lookAt(id));
+  walkToThen(id, () => {
+    if (verb === 'take') return takeIt(id);
+    if (verb === 'talk') return talkTo(id);
+    if (verb === 'use') return say(`Use what on ${hs(id).name}? Try USE CANDLE ON PUMPKIN.`);
+  });
+}
+function lookAt(id) {
+  const L = TXT[S.screen].look, f = S.flags;
+  f.looked = f.looked || {}; f.looked[S.screen + ':' + id] = true;
+  if (S.screen === 'street') {
+    if (id === 'porch') return has('candle') || f.pumpkinLit ? L.porchNoCandle : L.porch;
+    if (id === 'pumpkin') return f.pumpkinLit ? L.pumpkinLit : L.pumpkin;
+    if (id === 'lawn') return S.placed.A ? L.lawnSigned : L.lawn;
+    if (id === 'nlawn') return S.placed.B ? L.nlawnSigned : L.nlawn;
+    if (id === 'neighbour') return f.pumpkinLit ? L.neighbourLit : L.neighbour;
+    if (id === 'wcat') return f.wcatWaved ? L.wcatWaved : L.wcat;
+    if (id === 'leaves') return !f.mittenSeen ? L.leaves : (has('mitten') || f.mittenBack ? L.leavesEmpty : L.leavesSearched);
+  }
+  if (S.screen === 'market') {
+    if (id === 'grass') return S.placed.D ? L.grassSigned : L.grass;
+    if (id === 'scarecrow') return f.metScarecrow ? L.scarecrowMet : L.scarecrow;
+    if (id === 'stalls') return f.foundKitten ? L.stallsDone : L.stallsPlain;
+    if (id === 'pumpkins') {
+      f.pumpkinLooks = (f.pumpkinLooks || 0) + 1;
+      if (f.pumpkinLooks === 2) return "You start counting them. You get to eleven and lose your place behind a big one.";
+      if (f.pumpkinLooks === 3) { award('counted', 5); return "Nineteen. You are almost sure. Dad counts them too and gets twenty-one, so between you it is somewhere in there."; }
+      return L.pumpkins;
+    }
+    if (id === 'candle' && (has('candle') || f.pumpkinLit)) return L.porchNoCandle;
+    if (id === 'squirrel') return f.squirrelFed ? L.squirrelFed : (f.squirrelGone ? L.squirrelGone : L.squirrel);
+  }
+  if (S.screen === 'bean') {
+    if (id === 'door') return has('spider') ? L.doorEmpty : (f.spiderHi ? L.doorClear : L.door);
+    if (id === 'spider') return has('spider') ? L.spiderCarried : (f.spiderHi ? L.spiderHi : L.spider);
+    if (id === 'window') return f.inside ? L.windowDad : L.window;
+    if (id === 'gus') return f.gusGlasses ? L.gusGlasses : L.gus;
+    if (id === 'cat') return f.catMoved ? L.catMoved : L.cat;
+    if (id === 'glasses') return f.catMoved && !has('glasses') && !f.gusGlasses ? L.glasses : (f.catMoved ? L.catMoved : L.cat);
+    if (id === 'planter') return S.placed.C ? L.planterSigned : L.planter;
+    if (id === 'tot') return f.mittenBack ? L.totWarm : L.tot;
+  }
+  if (S.screen === 'school') {
+    if (id === 'lantern') return f.lit ? L.lanternLit : L.lantern;
+    if (id === 'stairs') return f.upstairs ? L.stairsDone : L.stairs;
+    if (id === 'plaque') { if (!f.plaqueRead) { f.plaqueRead = true; return TXT.school.plaqueDad; } return L.plaqueRead; }
+  }
+  return L[id] || pick(TXT.unknown);
+}
+function kickLeaves() {
+  const f = S.flags;
+  if (f.mittenSeen) return TXT.street.kickAgain;
+  f.mittenSeen = true; return TXT.street.kickLeaves;
+}
+function takeIt(id) {
+  const f = S.flags;
+  if (S.screen === 'street' && (id === 'candle' || (id === 'porch' && !has('candle') && !f.pumpkinLit))) { if (has('candle') || f.pumpkinLit) return say(TXT.street.look.porchNoCandle); give('candle'); award('candle', 5); return say(TXT.street.takeCandle); }
+  if (S.screen === 'street' && id === 'pumpkin') return say("It's the neighbours' pumpkin, bud. Leave it. But maybe light it?");
+  if (S.screen === 'street' && (id === 'mitten' || (id === 'leaves' && f.mittenSeen && !f.mittenBack))) {
+    if (!f.mittenSeen) return say(TXT.street.look.leaves);
+    if (f.mittenBack) return say(TXT.street.look.leavesEmpty);
+    give('mitten'); return say(TXT.street.takeMitten);
+  }
+  if (S.screen === 'street' && id === 'leaves') return say(kickLeaves());
+  if (S.screen === 'market' && id === 'squirrel') return say(TXT.market.takeSquirrel);
+  if (S.screen === 'street' && id === 'neighbour') return say("You cannot take a house, Pip. Houses are famously difficult to lift and Mrs. Patel is standing right there.");
+  if (S.screen === 'street' && id === 'house') return say("That is our house. We already have it.");
+  if (S.screen === 'street' && id === 'wcat') return say("It is somebody else's cat and it is inside somebody else's house, which is two whole problems.");
+  if (S.screen === 'bean' && id === 'tot') return say("The dinosaur is a person, not a thing. A small person with a tail, but a person.");
+  if (S.screen === 'bean' && id === 'gus') return say("Gus is a grown adult and also, tonight, a ghost. He is not going in the bucket.");
+  if (S.screen === 'school' && (id === 'lantern' || id === 'tower')) return say("It is the size of a car and it is on top of a tower. Even Dad could not take that.");
+  if (S.screen === 'market' && ['pumpkins', 'hay', 'market'].includes(id)) return say(TXT.market.takeThing);
+  if (S.screen === 'market' && id === 'scarecrow') return say("You cannot take a candidate, Pip. They have commitments.");
+  if (S.screen === 'bean' && (id === 'glasses' || (id === 'cat' && f.catMoved && !has('glasses') && !f.gusGlasses))) { if (!f.catMoved) return say(TXT.bean.look.cat); if (has('glasses') || f.gusGlasses) return say(TXT.bean.look.catMoved); give('glasses'); award('glasses', 5); return say(TXT.bean.takeGlasses); }
+  if (S.screen === 'bean' && id === 'cat') return say(`${FILL.cat} is not for taking. ${FILL.cat} has made that clear.`);
+  if (S.screen === 'bean' && id === 'spider') {
+    if (!f.spiderHi) return say(TXT.bean.takeSpiderEarly);
+    give('spider'); return say(TXT.bean.takeSpider);
+  }
+  return say(pick(TXT.cantTake));
+}
+function talkTo(id) {
+  const f = S.flags, B = TXT.bean, St = TXT.street, M = TXT.market;
+  if (S.screen === 'market' && id === 'scarecrow') {
+    if (f.metScarecrow) return say(M.talkScarecrowAgain);
+    f.metScarecrow = true; f.askedD = true; award('platform', 5);
+    return say(M.talkScarecrow);
+  }
+  if (S.screen === 'street') {
+    if (id === 'neighbour') { if (f.candyGot) return say(St.knockDone); if (!f.pumpkinLit) return say(St.knockDark); f.candyGot = true; f.askedB = true; give('candy'); award('candy', 5); return say(St.knockLit); }
+    if (id === 'pumpkin') return say(f.pumpkinLit ? "The pumpkin grins. It's good at that." : "The pumpkin would say something if it were lit. It's not. It's thinking about it.");
+    if (id === 'wcat') return say(St.wcatTalk);
+    if (id === 'leaves') return say(kickLeaves());
+  }
+  if (S.screen === 'bean') {
+    if (id === 'spider') { if (f.spiderHi) return say(B.talkSpiderAgain); f.spiderHi = true; award('spider', 5); return say(B.talkSpider); }
+    if (id === 'cat') { if (!f.catMoved) { f.catMoved = true; award('cat', 5); return say(B.talkCat); } if (has('glasses') || f.gusGlasses) return beCat(); return say(B.talkCatAgain); }
+    if (id === 'gus') { if (!f.spiderHi) return say(B.doorSpider); f.inside = true; if (f.gusGlasses) return say(f.askedC ? B.talkGusAfter : (f.askedC = true, [B.talkGusAfter, B.talkGusSign])); if (f.talkedGus) return say(B.talkGusBlindAgain); f.talkedGus = true; return say(B.talkGusBlind); }
+    if (id === 'door') return say(f.spiderHi ? B.doorBlocked : B.doorSpider);
+    if (id === 'tot') {
+      if (f.mittenBack) return say(B.talkTotWarm);
+      if (f.metTot) return say(B.talkTotAgain);
+      f.metTot = true; return say(B.talkTot);
+    }
+  }
+  if (S.screen === 'market' && id === 'squirrel') {
+    if (f.squirrelGone) return say(f.squirrelFed ? M.look.squirrelFed : M.look.squirrelGone);
+    if (f.metSquirrel) return say(M.talkSquirrelAgain);
+    f.metSquirrel = true; return say(M.talkSquirrel);
+  }
+  if (S.screen === 'street' && id === 'house') return say("\"Hello, house,\" you say. The porch light buzzes once. You decide to take that as a hello.");
+  if (S.screen === 'market' && id === 'pumpkins') return say("You say hello to the big one with the ribbon. It says nothing at all, but it says it very confidently.");
+  if (S.screen === 'market' && id === 'hay') return say("You say hello to a wall of hay. The hay keeps its own counsel.");
+  if (S.screen === 'school' && id === 'lantern') return say(S.flags.lit ? "\"Hello up there,\" you say. The great lantern grins down at the whole city and does not need to say anything." : "\"Hello up there,\" you say. Nothing. It is a pumpkin and it is not even lit yet, so honestly, fair enough.");
+  if (S.screen === 'school' && id === 'school') return say("The school says nothing, which is exactly how a school behaves at night.");
+  if (S.screen === 'school') { if (id === 'plaque') return say(lookAt('plaque')); }
+  return say(pick(TXT.cantTalk));
+}
+// Specific answers for the daft combinations, keyed item:thing. There are
+// five items and thirty-odd hotspots, so a hundred and sixty-five things a
+// child can try, and before this eighteen of them had an answer. Everything
+// else got one of three shrugs, and the "nothing like that" line had exactly
+// one variation - so trying three silly things in a row printed the same
+// sentence three times, which is the moment a sharp ten year old decides the
+// game is not listening. These are the ones he will actually try.
+const MISSES = {
+  'candle:cat': "You hold the candle near [cat]. [cat] leans back with the air of someone who has thought about fire and decided against it.",
+  'candle:spider': "The spider sees the candle coming and goes up its thread at a speed you did not know spiders had.",
+  'candle:gus': "Gus: \"A ghost. Holding a bedsheet. And you with an open flame. Let us think about this together.\"",
+  'candle:hay': "Dad's hand is on your shoulder before you have finished having the idea. Dad: \"No. Beautiful thinking. No.\"",
+  'candle:scarecrow': "The Scarecrow goes very still. Scarecrow: \"I am, and I cannot stress this enough, made of straw.\"",
+  'candle:dad': "You hold the candle up to Dad. Dad holds his hands out over it like a campfire. Dad: \"Lovely. Toasty. Right, onwards.\"",
+  'candle:tree': "Dad: \"We are not setting fire to a maple on the way to a school, Pip.\"",
+  'candle:pole': "Nothing about a hydro pole wants a candle near it. Even the pole seems to know.",
+
+  'candy:spider': "You offer the spider a candy. It waves one leg. You are not sure if that is a no or a thank you, but it does not take it.",
+  'candy:scarecrow': "Scarecrow: \"That is very kind. I have no mouth, which is the single biggest flaw in the platform.\"",
+  'candy:dad': "Dad: \"Me? Oh. Well. If you insist.\" He does not take it. He is very obviously waiting to be insisted at again.",
+  'candy:patel': "Mrs. Patel: \"You are giving me back my own candy. That is the most Guelph thing I have ever seen.\"",
+  'candy:pumpkin': "The pumpkin already has a grin. It does not need sugar.",
+
+  'jar:gus': "Gus: \"That is MY flame, and you are taking it BACK to the lantern, which is the correct thing, and I am very embarrassed. Go on.\"",
+  'jar:cat': "[cat] watches the little flame move about in the jar for a long moment. [cat] has opinions. [cat] keeps them.",
+  'jar:spider': "You show the spider the jar. The spider taps the glass. The flame bobs. Everyone is pleased.",
+  'jar:pumpkin': "The pumpkin is already lit. The flame in the jar has somewhere better to be.",
+  'jar:scarecrow': "Scarecrow: \"I would rather you took that over there. Anywhere over there. Thank you.\"",
+  'jar:dad': "Dad looks into the jar. Dad: \"That is the actual Great Pumpkin Lantern flame. In a jam jar. In my son's hand. What a night.\"",
+
+  'glasses:cat': "You hold the glasses up to [cat]. [cat] looks through them, briefly, like a tiny scholar. Then walks off.",
+  'glasses:hero': "You put the glasses on. The whole world goes swimmy and enormous. You take them off before you fall over.",
+  'glasses:dad': "Dad tries them on. Dad: \"Whoa.\" He takes them off. Dad: \"How does he SEE.\"",
+  'glasses:spider': "Eight eyes. One pair of glasses. The maths does not work and the spider knows it.",
+  'spider:cat': `You show ${FILL.cat} the spider. ${FILL.cat} goes from asleep to extremely awake in no time at all, and you move the bucket.`,
+  'spider:gus': "Gus peers into the bucket through the sheet. \"Oh, hello! Is that a friend of yours?\" It is, as it happens.",
+  'spider:window': "You hold the bucket up to the window so the spider can see the espresso machine. It is unmoved. It has seen one.",
+  'spider:scarecrow': "The Scarecrow looks into the bucket for a long moment. \"Now THAT is a constituent.\"",
+  'spider:pumpkin': "You offer the spider a whole lit pumpkin to live in. It does not want a whole lit pumpkin. It wants its door frame.",
+  'spider:tot': "You show the dinosaur the spider. The dinosaur looks into the bucket for a long time. \"That is a good spider,\" says the dinosaur, and that is the correct assessment.",
+  'mitten:dad': "Dad tries the mitten on. It reaches the first knuckle. \"Not mine,\" he says, needlessly.",
+  'mitten:cat': `You put the mitten down in front of ${FILL.cat}, who sits on it immediately, because that is what a cat is for.`,
+  'mitten:gus': "Gus feels the mitten through the sheet. \"Lovely. Far too small for me. Somebody out there is missing that.\"",
+  'mitten:squirrel': "The squirrel looks at the mitten with real interest and you take it back before anything is decided.",
+  'mitten:scarecrow': "Scarecrow: \"A mitten! Warm hands for all. That one is already somebody's though, and I don't take what isn't mine. Put it in the manifesto.\"",
+  'candy:tot': "The dinosaur already has candy and says so, politely, while looking at your candy.",
+  'jar:squirrel': "You hold the jar of flame up. The squirrel leaves the hay bale entirely and watches from one bale further back. Fair.",
+  'glasses:squirrel': "A squirrel in glasses would be a lot. The squirrel agrees and does not cooperate.",
+  'glasses:scarecrow': "Scarecrow: \"I have buttons. Very good buttons. But thank you.\"",
+
+  'dad:cat': "Dad crouches and offers a knuckle. [cat] sniffs it and allows one chin scratch, which from this cat is a knighthood.",
+  'dad:spider': "Dad does not come closer. Dad, from the pavement: \"Hello, spider. You are doing a great job. I love you from here.\"",
+  'dad:gus': "Dad: \"Gus!\" Gus: \"DAN!\" They do the handshake that takes too long and they both enjoy too much.",
+  'dad:scarecrow': "Dad and the Scarecrow shake hands, candidate to candidate. It takes a while. Neither will let go first.",
+  'dad:pumpkin': "Dad admires the pumpkin. Dad: \"Cracking pumpkin. Proper lid on it and everything.\"",
+  'dad:hay': "Dad lifts one bale about four inches, puts it down, and says nothing for a bit.",
+  'dad:patel': "Mrs. Patel: \"Daniel. Your boy lit my pumpkin.\" Dad: \"I know.\" He is unbearable about it for a full minute.",
+};
+
+function useOn(item, id) {
+  const f = S.flags, St = TXT.street, B = TXT.bean, C = TXT.school;
+  if (item === 'dad') {
+    if (S.screen === 'school' && (id === 'stairs' || id === 'tower' || id === 'lantern')) return climbStairs();
+    // SHOW DAD THE SPIDER lands here with the arguments the other way round.
+    if (id === 'spider' && has('spider')) return useOn('spider', 'dad');
+    return say(missLine('dad', id) || C.useDadElse);
+  }
+  if (item === 'spider') {
+    if (id === 'dad') {
+      if (f.dadBrave) return say(has('spider') ? B.spiderDadAgainHeld : B.spiderDadAgain);
+      f.dadBrave = true; drop('spider'); award('brave', 5); return say(B.spiderDad);
+    }
+    return say(missLine('spider', id) || B.spiderElse);
+  }
+  if (!item) { // "use X" with no item
+    if (S.screen === 'street' && id === 'pumpkin') return has('candle') ? useOn('candle', 'pumpkin') : say(St.look.pumpkin);
+    if (S.screen === 'street' && id === 'neighbour') return talkTo('neighbour');
+    if (S.screen === 'street' && (id === 'candle' || id === 'porch')) return takeIt('candle');
+    if (S.screen === 'bean' && id === 'door') return talkTo('door');
+    if (S.screen === 'bean' && id === 'cat') return talkTo('cat');
+    if (S.screen === 'school' && id === 'stairs') { if (f.upstairs) return say(C.look.stairsDone); f.triedStairs = true; return say([C.stairsAlone, TXT.dadHints.stairs[1]]); }
+    if (S.screen === 'school' && id === 'lantern') return f.upstairs ? (has('jar') ? useOn('jar', 'lantern') : say(C.lanternNoJar)) : say(C.useJarEarly);
+    if (S.screen === 'school' && id === 'bigdoor') return say(C.look.bigdoor);
+    return say(pick(TXT.cantUse));
+  }
+  if (item === 'candle') { if (S.screen === 'street' && id === 'pumpkin') { if (f.pumpkinLit) return say(St.look.pumpkinLit); f.pumpkinLit = true; drop('candle'); award('pumpkin', 5); return say(St.useCandlePumpkin); } return say(missLine('candle', id) || St.useCandleWrong); }
+  if (item === 'glasses') { if (S.screen === 'bean' && id === 'gus') { if (!f.spiderHi) return say(B.doorSpider); f.gusGlasses = true; f.inside = true; drop('glasses'); give('jar'); award('flame', 5); return say(B.giveGlasses); } return say(missLine('glasses', id) || "Those are Gus's. He needs them more than that does."); }
+  if (item === 'jar' && S.screen === 'market' && id === 'stalls') {
+    if (f.foundKitten) return say(TXT.market.stallsAgain);
+    f.foundKitten = true; award('kitten', 5);
+    return say(TXT.market.stallsLit);
+  }
+  if (item === 'jar') { if (S.screen === 'school' && id === 'lantern') { if (!f.upstairs) return say(C.useJarEarly); f.lit = true; drop('jar'); award('lantern', 5); say(C.useJarLantern); f.finalePending = true; return; } return say(missLine('jar', id) || "The flame stays in the jar until it's home."); }
+  if (item === 'mitten') {
+    if (S.screen === 'bean' && id === 'tot') {
+      if (f.mittenBack) return say(B.talkTotWarm);
+      f.mittenBack = true; f.metTot = true; drop('mitten'); give('candy'); award('mitten', 5);
+      return say(B.giveMitten);
+    }
+    return say(missLine('mitten', id) || "It is somebody's mitten. Somebody who is not that.");
+  }
+  if (item === 'candy' && S.screen === 'market' && (id === 'squirrel' || id === 'hay')) {
+    if (f.squirrelFed) return say(TXT.market.look.squirrelFed);
+    if (f.squirrelGone) return say(TXT.market.look.squirrelGone);
+    f.squirrelFed = true; f.squirrelGone = true; award('squirrel', 5);
+    return say(TXT.market.squirrelCandy);
+  }
+  if (item === 'candy') { if (S.screen === 'bean' && id === 'cat') return say(`${FILL.cat} sniffs the candy and gives you a look. Cats don't do candy.`); if (id === 'gus' || id === 'neighbour') return say("That's yours, bud. Keep it."); return say(missLine('candy', id) || St.eatCandy); }
+  return say(pick(TXT.cantUse));
+}
+
+// Checked before the generic shrug, and after every real use, so a written
+// answer never beats an actual puzzle step.
+function missLine(item, id) { return MISSES[item + ':' + id] || null; }
+function climbStairs() { const f = S.flags; if (f.upstairs) return say(TXT.school.look.stairsDone); f.upstairs = true; award('stairs', 5); return say(TXT.school.useDadStairs); }
+function signLook() {
+  const n = S.signs;
+  if (!n) return "All four signs are up. Dad has photographed every one of them and will be showing people on his phone for weeks.";
+  const here = { street: 'Two lawns on this street and nobody has said no yet.',
+                 bean: 'That planter by the patio is good soil, if Gus says yes.',
+                 market: 'That strip of grass by the road is about as flat as ground gets.',
+                 school: 'Not here. This is everybody\'s, not anybody\'s.' }[S.screen];
+  return `${n === 1 ? 'One sign' : n + ' signs'} left in the bundle, wire legs and all, with DAN ATKINSON across the front in big letters. They go on lawns, with permission. ${here}`;
+}
+function placeSign(id) {
+  const f = S.flags, St = TXT.street, B = TXT.bean, C = TXT.school;
+  if (S.signs <= 0) return say("No signs left in the bundle. You placed them all!");
+  const go = (lines, key) => { const tangle = !f.tangled ? (f.tangled = true, St.tangle) : null; S.signs--; S.placed[key] = true; award('sign' + key, 5); say(tangle ? [...tangle, ...lines] : lines); };
+  if (S.screen === 'street') {
+    if (id === 'lawn' || id === 'house' || id === 'porch') return S.placed.A ? say(St.look.lawnSigned) : go(St.signA, 'A');
+    if (id === 'nlawn' || id === 'neighbour') { if (S.placed.B) return say(St.look.nlawnSigned); if (!f.askedB) return say(St.signB_noAsk); return go(St.signB, 'B'); }
+    if (id === 'pole') return say(St.poleSign);
+    if (id === 'street') return say(St.streetSign);
+  }
+  if (S.screen === 'market') {
+    const M = TXT.market;
+    if (id === 'grass' || id === 'market') { if (S.placed.D) return say(M.look.grassSigned); if (!f.askedD) return say(M.scarecrowBusy); return go(M.grassSign, 'D'); }
+    if (id === 'pole') return say(M.poleSign);
+    if (id === 'hay' || id === 'pumpkins') return say(M.haySign);
+    if (id === 'street') return say(M.streetSign);
+  }
+  if (S.screen === 'bean') {
+    if (id === 'planter') { if (S.placed.C) return say(B.look.planterSigned); if (!f.askedC) return say(B.planterNoAsk); return go(B.planterSign, 'C'); }
+    if (id === 'street') return say(B.streetSign);
+    if (id === 'bean' || id === 'door' || id === 'window') return say(B.beanSign);
+  }
+  if (S.screen === 'school') { if (id === 'stairs' || id === 'school' || id === 'bigdoor') return say(C.stepsSign); return say(C.plazaSign); }
+  return say("Where, kiddo? Try PLACE SIGN ON LAWN.");
+}
+function beCat() {
+  const h = hs('cat');
+  catPlay = { x: h.sx + 8, y: Math.max(cur().walk.y0, h.sy), facing: -1, step: 0 };
+  award('catplay', 5);
+  say(TXT.bean.beCat);
+}
+function endCat() { if (!catPlay) return false; catPlay = null; say(TXT.bean.catBack); return true; }
+
+function askDad() {
+  const f = S.flags, H = TXT.dadHints; let key = null;
+  if (S.screen === 'street') { if (!f.pumpkinLit) key = 'pumpkinDark'; else if (!f.candyGot) key = 'knock'; else if (!S.placed.A) key = 'signA'; }
+  if (S.screen === 'bean') { if (!f.spiderHi) key = 'spider'; else if (!f.catMoved) key = 'glasses'; else if (!f.gusGlasses) key = has('glasses') ? 'giveGlasses' : 'glasses'; else if (!S.placed.C) key = 'signB'; }
+  if (S.screen === 'market') { if (!f.metScarecrow) key = 'scarecrow'; else if (!S.placed.D) key = 'signD'; }
+  if (S.screen === 'school') { if (!has('jar') && !f.lit) key = 'noFlame'; else if (!f.upstairs) key = 'stairs'; else if (!f.lit) key = 'light'; }
+  if (!key) return say(pick(TXT.dadIdle[S.screen]));
+  const n = (S.flags['hint_' + key] || 0); S.flags['hint_' + key] = n + 1;
+  const tiers = H[key]; return say(tiers[Math.min(n, tiers.length - 1)]);
+}
+
+// ---------------------------------------------------------------- INPUT
+const cmd = document.getElementById('cmd');
+function run(line) { if (!line.trim()) return; cmd.value = ''; echo(line); parse(line); }
+function echo(line) { cmd.placeholder = '> ' + line; }
+cmd.addEventListener('keydown', e => {
+  // Arrows get out of the text box and reach the game. Typing any letter
+  // focuses this input, so without this the arrows stopped working for good
+  // the moment the player typed one command - and walking matters more here
+  // than moving a caret along a line that is rarely more than four words.
+  if (e.key.startsWith('Arrow')) return;
+  // Enter dismisses the text box before it submits anything. The input holds
+  // focus the whole time you play, so the window handler that dismisses on
+  // Enter never saw it, and the only way past a message was to click - which
+  // is the complaint. Space is deliberately not a dismiss key in here, since
+  // commands contain spaces.
+  if (titleUp && (e.key === 'Enter' || e.key === ' ')) { titleUp = false; e.preventDefault(); e.stopPropagation(); return; }
+  if (e.key === 'Enter') {
+    if ((panel || bucketOpen) && cmd.value.trim()) { panel = null; bucketOpen = false; run(cmd.value); e.preventDefault(); e.stopPropagation(); return; }
+    if (panel) { panelNext(); e.preventDefault(); e.stopPropagation(); return; }
+    if (bucketOpen) { bucketOpen = false; e.preventDefault(); e.stopPropagation(); return; }
+    if (msgOpen) { nextMsg(); e.preventDefault(); e.stopPropagation(); return; }
+    run(cmd.value); e.preventDefault();
+  }
+  if (e.key === 'Escape' && (panel || bucketOpen)) { panel = null; bucketOpen = false; e.preventDefault(); e.stopPropagation(); return; }
+  if (e.key === 'Escape') cmd.blur();
+  e.stopPropagation();
+});
+window.addEventListener('keydown', e => {
+  if (e.target === cmd && !e.key.startsWith('Arrow')) return;
+  if (titleUp) { titleUp = false; e.preventDefault(); return; }
+  if (finaleState && finaleState.stage === 2 && e.key === 'Enter') { S = START(); awarded = {}; finaleState = null; save(); beginIntro(); return; }
+  if (panel && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) {
+    if (e.key === 'Escape') panel = null; else panelNext();
+    e.preventDefault(); return;
+  }
+  if (bucketOpen && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { bucketOpen = false; e.preventDefault(); return; }
+  if (msgOpen && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) { nextMsg(); e.preventDefault(); return; }
+  if (catPlay && (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ')) { endCat(); e.preventDefault(); return; }
+  if (e.key === 'h' || e.key === 'H') { debug = !debug; return; }
+  if (e.key === 'F5') { e.preventDefault(); save(); say('Saved.'); return; }
+  if (e.key === 'F7') { e.preventDefault(); const l = load(); if (l) { S = l; say('Restored.'); } return; }
+  if (e.key.startsWith('Arrow')) { keys[e.key] = true; e.preventDefault(); return; }
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { cmd.focus(); }
+});
+window.addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) keys[e.key] = false; });
+document.querySelectorAll('#touchpad button').forEach(b => { const k = b.dataset.k; const on = e => { e.preventDefault(); keys[k] = true; }; const off = e => { e.preventDefault(); keys[k] = false; }; b.addEventListener('touchstart', on); b.addEventListener('touchend', off); b.addEventListener('mousedown', on); b.addEventListener('mouseup', off); b.addEventListener('mouseleave', off); });
+// The pad is the only way to walk on a touch device now that tapping the
+// ground does nothing, so show it for a coarse pointer too - a tablet or a
+// phone that does not report ontouchstart would otherwise have no way to
+// move at all.
+if ('ontouchstart' in window || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) document.body.classList.add('touch');
+
+function canvasPoint(e) { const r = cv.getBoundingClientRect(); const t = e.touches ? e.touches[0] : e; return { x: Math.floor((t.clientX - r.left) / r.width * 320), y: Math.floor((t.clientY - r.top) / r.height * 200) }; }
+// How a verb reads when the game types the command for you. It was the bare
+// verb and the name joined by a space, which produced "talk the neighbours'
+// house" and "look the candle" - the game narrating itself in broken English
+// to a child who is learning to read it.
+const PREP = { look: 'look at', take: 'take', use: 'use', talk: 'talk to' };
+
+// What the game types when a hotspot is tapped. Falls back to PREP + name.
+// A hotspot can override a verb where the natural phrase is not the generic
+// one: you do not talk to a house, you knock on its door.
+function phrase(verb, id) {
+  const h = hs(id); if (!h) return verb;
+  if (h.as && h.as[verb]) return h.as[verb];
+  const n = h.name;
+  // No article in front of one that is already there, a possessive, or a
+  // person's name. Dumping every phrase in the game is what caught "the our
+  // house" and "the our lawn"; spot-checking two of them would not have.
+  const has = /^(the |a |an |our |your |my |his |her |their )/i.test(n) || /^[A-Z]/.test(n);
+  return PREP[verb] + ' ' + (has ? n : 'the ' + n);
+}
+
+// Minimum tap target, in game pixels. The candle is 11 by 13 in the art,
+// which is about 13 CSS pixels on a phone - nothing like a tap target, and
+// the player is six. The hit test grows anything smaller to MIN_TAP, centred
+// on the real rectangle. The rectangle stays honest, so sprite positions and
+// the H overlay still say where the thing actually is, and the smallest-area
+// rule still uses the real area - so a padded candle still beats the porch
+// it is sitting on.
+const MIN_TAP = 20;
+
+// A hotspot with `when` is not tappable until that flag is set. The glasses
+// are the reason: their rectangle sits under the cat's and is smaller, so
+// smallest-area-wins handed you the glasses every time you tapped the cat -
+// which gives away the one puzzle on the screen before you have solved it.
+// The sprite was already gated on the same flag; the hit test was not.
+function live(h, id) {
+  if (h.when && !S.flags[h.when]) return false;     // not revealed yet
+  if (h.unless && S.flags[h.unless]) return false;  // there, then gone
+  if (h.item && has(id)) return false;              // already in the bucket
+  return true;
+}
+
+function hitHotspot(p) { const H = cur().hotspots; let best = null, bestArea = 1e9; for (const id in H) {
+    const h = H[id];
+    if (!live(h, id)) continue;
+    const px = Math.max(0, (MIN_TAP - h.w) / 2), py = Math.max(0, (MIN_TAP - h.h) / 2);
+    if (p.x >= h.x - px && p.x <= h.x + h.w + px && p.y >= h.y - py && p.y <= h.y + h.h + py) {
+      const a = h.w * h.h; if (a < bestArea) { best = id; bestArea = a; }
+    }
+  } return best; }
+function onTap(e) {
+  e.preventDefault(); const p = canvasPoint(e);
+  if (titleUp) { titleUp = false; return; }
+  if (finaleState) { if (finaleState.stage === 2) { S = START(); awarded = {}; finaleState = null; save(); beginIntro(); } else if (msgOpen) nextMsg(); return; }
+  if (panel) { panelNext(); return; }
+  if (msgOpen) { nextMsg(); return; }
+  if (endCat()) return;
+  if (bucketOpen) { bucketOpen = false; return; }
+  if (debug) console.log('tap', p);
+  // Tapping bare ground used to send Pip walking there. The campaign asked
+  // for the arrows to be how you walk, and they are right: click-to-walk and
+  // tap-to-interact on the same surface means every missed tap on a small
+  // thing marches him across the screen instead, which is worse than nothing
+  // happening. Arrow keys on a keyboard, the on-screen pad on a touch
+  // device, and the game still walks him itself for any command that needs
+  // him somewhere - that is walkToThen and it is untouched.
+}
+cv.addEventListener('mousedown', onTap); cv.addEventListener('touchstart', onTap, { passive: false });
+
+// The two bottom-bar buttons. They open a panel and hand focus straight
+// back to the command line, so a player who was typing is not stranded.
+document.getElementById('bucketbtn').onclick = () => { bucketOpen = !bucketOpen; panel = null; cmd.focus(); };
+document.getElementById('helpbtn').onclick = () => { panel = { k: 'help', pg: 0 }; cmd.focus(); };
+document.getElementById('optbtn').onclick = () => { panel = { k: 'opts', pg: 0 }; cmd.focus(); };
+document.getElementById('crtbtn').onclick = () => { const m = document.getElementById('monitor'); m.classList.toggle('crt'); document.getElementById('crtbtn').textContent = 'CRT: ' + (m.classList.contains('crt') ? 'on' : 'off'); fit(); };
+function fit() {
+  const stage = document.getElementById('stage'); const crt = document.getElementById('monitor').classList.contains('crt');
+  const pad = crt ? 0.9 : 1; const availW = stage.clientWidth * pad, availH = (stage.clientHeight - 60) * pad;
+  let scale = Math.min(availW / 320, availH / 200);
+  scale = scale >= 2 ? Math.floor(scale) : Math.max(0.9, Math.floor(scale * 10) / 10);
+  cv.style.width = (320 * scale) + 'px'; cv.style.height = (200 * scale) + 'px';
+  document.getElementById('screenwrap').style.width = (320 * scale) + 'px'; document.getElementById('screenwrap').style.height = (200 * scale + 40) + 'px';
+}
+window.addEventListener('resize', fit);
+if (window.innerWidth < 700) { document.getElementById('monitor').classList.remove('crt'); document.getElementById('crtbtn').textContent = 'CRT: off'; }
+fit();
+
+// ---------------------------------------------------------------- START
+function onEnterQuiet() { dadX = S.x - 22; dadY = S.y + 2; }
+function beginIntro() { titleUp = true; S.flags.seen_street = true; say([...TXT.intro]); }
+(function boot() {
+  // Resume without asking. This used to be a confirm(), which meant one
+  // stray click on Cancel threw the whole game away - the easiest way to
+  // lose progress in the game was a dialog box asking whether you wanted to
+  // keep it. Starting over is a deliberate act now: type RESTART.
+  const l = load();
+  if (l && !l.done) {
+    S = l; awarded = {}; for (const k in S.got) awarded[k] = true; onEnterQuiet();
+    titleUp = true;
+    say('Back where you left off. ' + S.score + ' of ' + MAX_SCORE + ' so far. Type RESTART if you would rather begin again.');
+  } else { S = START(); beginIntro(); }
+  setInterval(() => { update(); render(); }, 1000 / 15);
+})();
+</script>
+</body>
+</html>
