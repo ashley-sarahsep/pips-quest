@@ -20,7 +20,10 @@
   #powerlight { position:absolute; right:4%; bottom:1.6%; width:9px; height:9px; border-radius:50%; background:#49d16b; box-shadow:0 0 6px #49d16b; display:none; }
   #monitor.crt #powerlight { display:block; }
   #cmdrow { position:absolute; left:0; right:0; bottom:0; display:flex; gap:6px; padding:6px; background:#000; box-sizing:border-box; }
-  #cmd { flex:1; background:#000; color:#fff; border:1px solid #555; padding:6px 8px; font: inherit; font-size:14px; outline:none; }
+  /* min-width:0 is load-bearing, not tidying: an <input> is a flex item with an
+     automatic minimum size of its default intrinsic width, so without this it
+     refuses to shrink and pushes Options off the right edge of a phone. */
+  #cmd { flex:1; min-width:0; background:#000; color:#fff; border:1px solid #555; padding:6px 8px; font: inherit; font-size:14px; outline:none; }
   #cmd::placeholder { color:#777; }
   .btn { background:#2a2a2a; color:#eee; border:1px solid #666; padding:6px 10px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
   .btn:active { background:#444; }
